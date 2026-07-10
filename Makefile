@@ -1,0 +1,25 @@
+.PHONY: init setup test run run-backend run-frontend
+
+BACKEND_PYTHON := $(shell if command -v pipenv >/dev/null 2>&1; then echo "pipenv run python"; elif [ -x ./.venv/bin/python ]; then echo "../.venv/bin/python"; else echo "python3"; fi)
+
+init: setup
+	pip install pipenv
+	pip install codecov
+	pipenv install
+	pipenv install --dev
+
+setup:
+	./setup.sh
+
+test:
+	(export PYTHONPATH=$$PYTHONPATH:src; cd backend; $(BACKEND_PYTHON) -m pytest test)
+	(export PYTHONPATH=$$PYTHONPATH:src; cd backend; $(BACKEND_PYTHON) -m pytest test --cov ./src)
+
+run:
+	./run.sh
+
+run-backend:
+	cd backend && PYTHONPATH=src MAKEMEAHANZI=$(CURDIR)/makemeahanzi CEDICT=$(CURDIR)/cedict $(BACKEND_PYTHON) src/server.py
+
+run-frontend:
+	cd frontend && python3 -m http.server 8000 --bind 127.0.0.1

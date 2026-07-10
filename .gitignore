@@ -1,0 +1,15 @@
+.env
+makemeahanzi
+cedict
+tagmanager
+__pycache__
+.pytest_cache/
+.venv/
+.DS_Store
+backend/.coverage
+backend/count.txt
+backend/errors.log
+sheet.pdf
+SourceHanSans*.ttf
+backend/src/character_infos.json
+backend/src/word_infos.json
