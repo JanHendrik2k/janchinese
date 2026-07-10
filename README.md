@@ -31,6 +31,7 @@ Prerequisites:
 * Python 3.10
 * `pipenv`
 * `7z` (for example `brew install p7zip` on macOS)
+* Cairo (for example `brew install cairo` on macOS)
 
 ```
 python3 -m pip install --user pipenv

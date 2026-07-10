@@ -11,6 +11,21 @@ FRONTEND_HOST="${CWG_FRONTEND_HOST:-127.0.0.1}"
 FRONTEND_PORT="${CWG_FRONTEND_PORT:-8000}"
 BACKEND_RUNNER=""
 BACKEND_PID=""
+HOMEBREW_LIBRARY_PATHS=""
+
+for lib_dir in /opt/homebrew/lib /usr/local/lib; do
+    if [ -d "$lib_dir" ]; then
+        if [ -n "$HOMEBREW_LIBRARY_PATHS" ]; then
+            HOMEBREW_LIBRARY_PATHS="$HOMEBREW_LIBRARY_PATHS:$lib_dir"
+        else
+            HOMEBREW_LIBRARY_PATHS="$lib_dir"
+        fi
+    fi
+done
+
+if [ -n "$HOMEBREW_LIBRARY_PATHS" ]; then
+    export DYLD_FALLBACK_LIBRARY_PATH="$HOMEBREW_LIBRARY_PATHS${DYLD_FALLBACK_LIBRARY_PATH:+:$DYLD_FALLBACK_LIBRARY_PATH}"
+fi
 
 cleanup() {
     if [ -n "$BACKEND_PID" ] && kill -0 "$BACKEND_PID" 2>/dev/null; then
