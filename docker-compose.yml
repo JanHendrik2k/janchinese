@@ -1,0 +1,10 @@
+services:
+  cwg:
+    build: .
+    image: chinese-worksheet-generator:local
+    ports:
+      - "8000:8000"
+      - "5002:5002"
+    environment:
+      CWG_FRONTEND_HOST: 0.0.0.0
+      CWG_FRONTEND_PORT: 8000

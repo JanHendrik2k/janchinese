@@ -1,4 +1,6 @@
-.PHONY: init setup test run run-backend run-frontend
+.PHONY: init setup test run run-backend run-frontend docker-build docker-run
+
+DOCKER_IMAGE ?= chinese-worksheet-generator:local
 
 BACKEND_PYTHON := $(shell if command -v pipenv >/dev/null 2>&1; then echo "pipenv run python"; elif [ -x ./.venv/bin/python ]; then echo "../.venv/bin/python"; else echo "python3"; fi)
 HOMEBREW_LIBRARY_PATHS := $(shell for dir in /opt/homebrew/lib /usr/local/lib; do [ -d "$$dir" ] && printf "%s:" "$$dir"; done)
@@ -25,3 +27,9 @@ run-backend:
 
 run-frontend:
 	cd frontend && python3 -m http.server 8000 --bind 127.0.0.1
+
+docker-build:
+	docker build -t $(DOCKER_IMAGE) .
+
+docker-run:
+	docker run --rm -p 8000:8000 -p 5002:5002 $(DOCKER_IMAGE)

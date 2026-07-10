@@ -70,6 +70,30 @@ http://127.0.0.1:8000/?api=http://127.0.0.1:5002
 Use **Upload Pleco List** in the web UI to import a Pleco tab-separated text export.
 The importer reads the headword, numeric pinyin, and definition columns, then lets you edit the generated pinyin and definitions before creating the PDF.
 
+## Running with Docker
+The Docker build downloads the Make Me a Hanzi dataset, CEDICT, TagManager, and the Source Han Sans font, so the build needs internet access.
+
+Build and run with Docker:
+
+```
+docker build -t chinese-worksheet-generator:local .
+docker run --rm -p 8000:8000 -p 5002:5002 chinese-worksheet-generator:local
+```
+
+Or use Docker Compose:
+
+```
+docker compose up --build
+```
+
+Then open:
+
+```
+http://127.0.0.1:8000
+```
+
+Publish both ports because the browser frontend calls the backend API directly on port `5002`.
+
 ## Command line worksheet generation
 ### Generate worksheet
 ```

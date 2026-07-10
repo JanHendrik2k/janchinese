@@ -94,8 +94,10 @@ if command -v pipenv >/dev/null 2>&1; then
     BACKEND_RUNNER="pipenv"
 elif [ -x "$ROOT_DIR/.venv/bin/python" ]; then
     BACKEND_RUNNER="$ROOT_DIR/.venv/bin/python"
+elif command -v python3 >/dev/null 2>&1; then
+    BACKEND_RUNNER="python3"
 else
-    echo "Neither pipenv nor .venv/bin/python is available."
+    echo "Neither pipenv, .venv/bin/python, nor python3 is available."
     exit 1
 fi
 
