@@ -8,3 +8,5 @@ services:
     environment:
       CWG_FRONTEND_HOST: 0.0.0.0
       CWG_FRONTEND_PORT: 8000
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_STORY_MODEL: ${GEMINI_STORY_MODEL:-gemini-3.1-flash-lite}

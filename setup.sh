@@ -13,7 +13,7 @@ if ! command -v 7z >/dev/null 2>&1; then
 fi
 
 echo "Cleaning up previous setup..."
-rm -rf makemeahanzi cedict frontend/tagmanager SourceHanSansTC-Normal.ttf backend/SourceHanSansTC-Normal.ttf
+rm -rf makemeahanzi cedict SourceHanSansTC-Normal.ttf backend/SourceHanSansTC-Normal.ttf
 
 echo "makemeahanzi..."
 curl https://github.com/skishore/makemeahanzi/archive/refs/heads/master.zip -L -o makemeahanzi.zip -sS
@@ -24,11 +24,6 @@ rm makemeahanzi.zip
 echo "cedict..."
 mkdir cedict
 curl https://www.mdbg.net/chinese/export/cedict/cedict_1_0_ts_utf-8_mdbg.txt.gz -sS | gunzip > cedict/data
-
-echo "tagmanager..."
-mkdir frontend/tagmanager
-curl https://raw.githubusercontent.com/max-favilli/tagmanager/v3.0.2/tagmanager.js -o frontend/tagmanager/tagmanager.js -sS
-curl https://raw.githubusercontent.com/max-favilli/tagmanager/v3.0.2/tagmanager.css -o frontend/tagmanager/tagmanager.css -sS
 
 echo "SourceHanSansTtf..."
 curl https://github.com/be5invis/source-han-sans-ttf/releases/download/v2.001.1/source-han-sans-ttf-2.001.1.7z -L -o SourceHanSansTtf.7z -sS

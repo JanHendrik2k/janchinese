@@ -3,7 +3,7 @@ import unittest
 import tempfile
 import json
 
-from generator import Generator, WORDS_FILE, CHARACTERS_FILE
+from generator import Generator, WORDS_FILE, CHARACTERS_FILE, component_info
 from exceptions import GenException
 from word_manager import Word
 
@@ -37,6 +37,14 @@ class TestGen(unittest.TestCase):
                             wd, characters);
             self.__assert_correct_info_files(wd, 4, 2);
 
+    def test_generate_infos_ignores_whitespace(self):
+        with tempfile.TemporaryDirectory() as wd:
+            characters = '你 好\n(高 興）';
+            g = Generator(self.makemeahanzi_path)
+            g.generate_infos(self.makemeahanzi_path, self.cedict_path, \
+                            wd, characters);
+            self.__assert_correct_info_files(wd, 4, 1);
+
     def test_generate_infos_unknown_character(self):
         with tempfile.TemporaryDirectory() as wd:
             characters = '你好ř';
@@ -54,6 +62,34 @@ class TestGen(unittest.TestCase):
                             wd, characters);
             self.__assert_correct_info_files(wd, 4, 1);
 
+    def test_generate_infos_includes_radical_definition(self):
+        with tempfile.TemporaryDirectory() as wd:
+            characters = '打';
+            g = Generator(self.makemeahanzi_path)
+            g.generate_infos(self.makemeahanzi_path, self.cedict_path, \
+                            wd, characters);
+
+            with open(os.path.join(wd, CHARACTERS_FILE), 'r') as f:
+                character_info = json.loads(f.readline());
+
+            self.assertEqual('扌', character_info['radical']);
+            self.assertEqual(['shǒu'], character_info['radical_pinyin']);
+            self.assertEqual('hand', character_info['radical_definition']);
+            self.assertEqual('扌', character_info['components'][0]['character']);
+            self.assertEqual('shǒu', character_info['components'][0]['pinyin']);
+            self.assertEqual('hand', character_info['components'][0]['definition']);
+            self.assertEqual('丁', character_info['components'][1]['character']);
+            self.assertEqual('dīng', character_info['components'][1]['pinyin']);
+            self.assertEqual('male adult', \
+                    character_info['components'][1]['definition']);
+
+    def test_component_detail_text_separates_pinyin_and_definition(self):
+        g = Generator(self.makemeahanzi_path)
+
+        text = g._component_detail_text(component_info('扌', 'shǒu', 'hand'));
+
+        self.assertEqual('扌 shǒu: hand', text);
+
     def test_generate_infos_from_pleco_export(self):
         with tempfile.TemporaryDirectory() as wd:
             pleco_export = '你好\tni3hao3\thello; hi\n' + \
@@ -66,6 +102,10 @@ class TestGen(unittest.TestCase):
 
             with open(os.path.join(wd, CHARACTERS_FILE), 'r') as f:
                 character_infos = [json.loads(line) for line in f.readlines()];
+            self.assertEqual('你', character_infos[0]['character']);
+            self.assertEqual(['ni3'], character_infos[0]['pinyin']);
+            self.assertEqual('好', character_infos[1]['character']);
+            self.assertEqual(['hao3'], character_infos[1]['pinyin']);
             self.assertEqual('姓', character_infos[2]['character']);
             self.assertEqual(['xing4'], character_infos[2]['pinyin']);
             self.assertEqual('surname; family name', \
@@ -120,9 +160,7 @@ class TestGen(unittest.TestCase):
 
     def test_generate_infos_too_many_characters(self):
         with tempfile.TemporaryDirectory() as wd:
-            characters = '你好號號號號號號號號號號號號號號號號號' + \
-                            '號號號號號號號號號號號號號號號號號號號' + \
-                            '號號號號號號號號號號號號號號號號號號號';
+            characters = '號' * 101;
             with self.assertRaises(GenException):
                 g = Generator(self.makemeahanzi_path)
                 g.generate_infos(self.makemeahanzi_path, self.cedict_path, \

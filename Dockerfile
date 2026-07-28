@@ -18,6 +18,18 @@ COPY setup.sh ./
 RUN mkdir backend frontend \
     && ./setup.sh
 
+FROM node:22-slim AS frontend-build
+
+WORKDIR /frontend
+
+COPY frontend/package*.json ./
+
+RUN npm ci
+
+COPY frontend ./
+
+RUN npm run build
+
 FROM python:3.10-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -45,11 +57,10 @@ RUN addgroup --system cwg \
     && adduser --system --ingroup cwg --home /app --no-create-home cwg
 
 COPY --chown=cwg:cwg backend ./backend
-COPY --chown=cwg:cwg frontend ./frontend
+COPY --chown=cwg:cwg --from=frontend-build /frontend/dist ./frontend/dist
 COPY --chown=cwg:cwg LICENSE.txt README.md run.sh ./
 COPY --chown=cwg:cwg --from=assets /assets/makemeahanzi ./makemeahanzi
 COPY --chown=cwg:cwg --from=assets /assets/cedict ./cedict
-COPY --chown=cwg:cwg --from=assets /assets/frontend/tagmanager ./frontend/tagmanager
 COPY --chown=cwg:cwg --from=assets /assets/SourceHanSansTC-Normal.ttf ./SourceHanSansTC-Normal.ttf
 
 RUN ln -sf /app/SourceHanSansTC-Normal.ttf backend/SourceHanSansTC-Normal.ttf \

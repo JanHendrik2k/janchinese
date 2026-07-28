@@ -16,10 +16,40 @@ class TestPleco(unittest.TestCase):
         self.assertEqual(0, data.words[0].character_begin_index)
         self.assertEqual(1, data.words[0].character_end_index)
         self.assertEqual(['noun name', 'given name'], data.words[0].definition)
-        self.assertEqual(None, data.character_overrides[0])
-        self.assertEqual(None, data.character_overrides[1])
+        self.assertEqual('ming2', data.character_overrides[0].pinyin)
+        self.assertEqual('', data.character_overrides[0].definition)
+        self.assertEqual('zi5', data.character_overrides[1].pinyin)
+        self.assertEqual('', data.character_overrides[1].definition)
         self.assertEqual('xing4', data.character_overrides[2].pinyin)
         self.assertEqual('surname; family name', data.character_overrides[2].definition)
+
+    def test_parse_pleco_export_reuses_single_character_definitions(self):
+        text = '狗\tgou3\tdog\n' + \
+            '小狗\txiao3gou3\tpuppy; doggie\n'
+
+        data = parse_pleco_export(text)
+
+        self.assertEqual('狗小狗', data.characters)
+        self.assertEqual('gou3', data.character_overrides[0].pinyin)
+        self.assertEqual('dog', data.character_overrides[0].definition)
+        self.assertEqual('xiao3', data.character_overrides[1].pinyin)
+        self.assertEqual('', data.character_overrides[1].definition)
+        self.assertEqual('gou3', data.character_overrides[2].pinyin)
+        self.assertEqual('dog', data.character_overrides[2].definition)
+        self.assertEqual(['puppy', 'doggie'], data.words[0].definition)
+
+    def test_parse_pleco_export_splits_separated_pinyin(self):
+        data = parse_pleco_export('看电影\tkan4 dian4ying3\tsee a film\n')
+
+        self.assertEqual('kan4', data.character_overrides[0].pinyin)
+        self.assertEqual('dian4', data.character_overrides[1].pinyin)
+        self.assertEqual('ying3', data.character_overrides[2].pinyin)
+
+    def test_parse_pleco_export_ignores_category_headings(self):
+        data = parse_pleco_export('// Lesson 4\n姓\txing4\tsurname\n')
+
+        self.assertEqual('姓', data.characters)
+        self.assertEqual('xing4', data.character_overrides[0].pinyin)
 
     def test_parse_pleco_export_rejects_line_without_pinyin(self):
         with self.assertRaises(GenException):

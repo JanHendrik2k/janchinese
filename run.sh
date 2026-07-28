@@ -139,4 +139,12 @@ echo "Starting frontend at http://$FRONTEND_HOST:$FRONTEND_PORT"
 echo "Press Ctrl+C to stop both servers."
 
 cd "$FRONTEND_DIR"
-python3 -m http.server "$FRONTEND_PORT" --bind "$FRONTEND_HOST"
+if command -v npm >/dev/null 2>&1 && [ -d node_modules ]; then
+    npm run dev -- --host "$FRONTEND_HOST" --port "$FRONTEND_PORT"
+elif [ -f dist/index.html ]; then
+    python3 -m http.server "$FRONTEND_PORT" --bind "$FRONTEND_HOST" --directory dist
+else
+    echo "Frontend dependencies are missing."
+    echo "Run 'cd frontend && npm install' for local development, or 'cd frontend && npm run build' to serve a static build."
+    exit 1
+fi

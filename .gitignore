@@ -6,6 +6,12 @@ __pycache__
 .pytest_cache/
 .venv/
 .DS_Store
+*.tsbuildinfo
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+examples/
+pleco/
 backend/.coverage
 backend/count.txt
 backend/errors.log

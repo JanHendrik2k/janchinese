@@ -25,8 +25,8 @@ from draw import draw_full_summation_curve, \
                     draw_opened_top_summation_curve, \
                     draw_top_summation_curve
 
-PROGRAM_FULLNAME = 'Chinese Worksheet Generator';
-PROGRAM_WEBSITE = 'chineseworksheetgenerator.org';
+PROGRAM_FULLNAME = 'JanChinese';
+PROGRAM_WEBSITE = 'JanChinese.com';
 MAKEMEAHANZI_NAME = 'Make Me a Hanzi';
 CEDICT_NAME = 'CEDICT';
 CHARACTERS_FILE = 'character_infos.json';
@@ -38,14 +38,21 @@ CHARACTERS_PER_PAGE = 5;
 GRID_OFFSET = 30;
 RADICAL_HEIGHT = 30;
 RADICAL_PINYIN_HEIGHT = 10;
-CHARACTERS_PER_ROW = 10;
+RADICAL_DEFINITION_HEIGHT = 10;
+RADICAL_INFO_HEIGHT = RADICAL_PINYIN_HEIGHT + RADICAL_DEFINITION_HEIGHT;
+CHARACTERS_PER_ROW = 11;
 CHARACTER_ROW_WIDTH = PAGE_SIZE[0]-2*GRID_OFFSET;
 SQUARE_SIZE = CHARACTER_ROW_WIDTH/CHARACTERS_PER_ROW;
-CHARACTER_ROW_HEIGHT = SQUARE_SIZE*2+RADICAL_HEIGHT+RADICAL_PINYIN_HEIGHT;
+CHARACTER_ROW_HEIGHT = SQUARE_SIZE*2+RADICAL_HEIGHT+RADICAL_INFO_HEIGHT;
 SQUARE_PADDING = SQUARE_SIZE/15;
 RADICAL_PADDING = RADICAL_HEIGHT/10;
 FONT_NAME = 'SourceHanSansTC-Normal'
 FONT_SIZE = 13;
+RADICAL_PINYIN_FONT_SIZE = 9;
+RADICAL_DEFINITION_FONT_SIZE = 6.5;
+COMPONENT_FONT_SIZE = 10;
+COMPONENT_LABEL_FONT_SIZE = COMPONENT_FONT_SIZE;
+COMPONENT_LINE_GAP = 18;
 HEADER_FONT_SIZE = 20;
 FOOTER_FONT_SIZE = 10;
 PAGE_NUMBER_FONT_SIZE = 10;
@@ -60,34 +67,65 @@ NAME_OFFSET = 300;
 SCORE_OFFSET = 150;
 PAGE_NUMBER_X_OFFSET = 40;
 PAGE_NUMBER_Y_OFFSET = 20;
-MAX_INPUT_CHARACTERS = 50;
+MAX_INPUT_CHARACTERS = 100;
 MAX_PLECO_INPUT_CHARACTERS = 6000;
 MAX_TITLE_LENGTH = 20;
-GUIDE_LINE_WIDTH = 5;
+GRID_LINE_WIDTH = 0.75;
+GUIDE_LINE_WIDTH = 0.45;
 FIRST_CHARACTER_ROW_Y = PAGE_SIZE[1]-HEADER_PADDING-GRID_OFFSET/2;
 WORD_FONT_SIZE = 11;
 WORD_OFFSET = CHARACTER_ROW_HEIGHT/15;
 SUMMATION_OFFSET = 3;
 SUMMATION_FROM_X = GRID_OFFSET*0.4; # word summation
 DEFINITION_SEPARATOR = ', ';
+COMPONENT_SEPARATOR = ' + ';
+MAX_COMPONENTS = 4;
+IDS_ARITY = {
+        '⿰': 2, '⿱': 2, '⿲': 3, '⿳': 3,
+        '⿴': 2, '⿵': 2, '⿶': 2, '⿷': 2,
+        '⿸': 2, '⿹': 2, '⿺': 2, '⿻': 2
+};
+UNKNOWN_COMPONENTS = '?？';
+INK_COLOR = CMYKColor(0, 0, 0, 1);
+GRID_COLOR = CMYKColor(0, 0, 0, 0.78);
+GUIDE_COLOR = CMYKColor(0, 0, 0, 0.16);
+MUTED_TEXT_COLOR = CMYKColor(0, 0, 0, 0.72);
+LIGHT_TEXT_COLOR = CMYKColor(0, 0, 0, 0.52);
 
 # TODO: rename to character
 class character_info:
     def __init__(self, character, radical, pinyin, radical_pinyin, \
-            definition, stroke_order):
+            definition, stroke_order, radical_definition='', components=None):
         self.character = character;
         self.radical = radical;
         self.pinyin = pinyin;
         self.radical_pinyin = radical_pinyin;
+        self.radical_definition = radical_definition;
+        self.components = components or [];
         self.definition = definition;
         self.stroke_order = stroke_order;
 
     def toJSON(self):
         return json.dumps(self, default=lambda o: o.__dict__, sort_keys=True);
 
+class component_info:
+    def __init__(self, character, pinyin='', definition=''):
+        self.character = character;
+        self.pinyin = pinyin;
+        self.definition = definition;
+
 def object_to_character_info(obj):
     return character_info(obj['character'], obj['radical'], obj['pinyin'], \
-            obj['radical_pinyin'], obj['definition'], obj['stroke_order']);
+            obj['radical_pinyin'], obj['definition'], obj['stroke_order'], \
+            obj.get('radical_definition', ''), \
+            [object_to_component_info(component) for component in \
+                    obj.get('components', [])]);
+
+def object_to_component_info(obj):
+    if isinstance(obj, str):
+        return component_info(obj);
+    return component_info(obj['character'], obj.get('pinyin', ''), \
+            obj.get('definition', ''));
 
 class Guide(Enum):
     NONE = 1
@@ -137,13 +175,97 @@ class Generator:
                 return -1;
 
             radical_pinyin = r['pinyin'];
+            radical_definition = r.get('definition', '');
+            components = self._get_decomposition_components( \
+                    d.get('decomposition', ''), character);
             definition = d['definition'];
 
             stroke_order = g['strokes'];
             return character_info(character, radical, pinyin, radical_pinyin, \
-                    definition, stroke_order);
+                    definition, stroke_order, radical_definition, components);
         except KeyError:
             raise GenException('Invalid dataset data for character ' + character);
+
+    def _get_decomposition_components(self, decomposition, character):
+        if decomposition == '':
+            return [];
+
+        node, index = self._parse_decomposition_node(decomposition, 0);
+        if node == None or index != len(decomposition):
+            return [];
+
+        if isinstance(node, list):
+            components = [];
+            for child in node:
+                components.extend(self._decomposition_leaf_components(child));
+        else:
+            components = [node];
+
+        components = self._get_known_component_infos(components, character);
+        if len(components) < 2:
+            return [];
+        return components[:MAX_COMPONENTS];
+
+    def _parse_decomposition_node(self, decomposition, index):
+        if index >= len(decomposition):
+            return None, index;
+
+        token = decomposition[index];
+        index += 1;
+        if token not in IDS_ARITY:
+            return token, index;
+
+        children = [];
+        for i in range(IDS_ARITY[token]):
+            child, index = self._parse_decomposition_node(decomposition, index);
+            if child == None:
+                return None, index;
+            children.append(child);
+        return children, index;
+
+    def _decomposition_leaf_components(self, node):
+        if isinstance(node, list):
+            components = [];
+            for child in node:
+                components.extend(self._decomposition_leaf_components(child));
+            return components;
+        return [node];
+
+    def _get_known_component_infos(self, components, character):
+        result = [];
+        for component in components:
+            if component in UNKNOWN_COMPONENTS or component == character:
+                continue;
+            info = self.dictionary_dataset.get_character_json(component);
+            if info == -1:
+                continue;
+            pinyin = self._first_or_empty(info.get('pinyin', []));
+            definition = self._first_definition_part(info.get('definition', ''));
+            if pinyin == '' or definition == '':
+                continue;
+            if self._component_already_in_result(result, component):
+                continue;
+            result.append(component_info(component, pinyin, definition));
+        return result;
+
+    def _first_or_empty(self, values):
+        if len(values) == 0:
+            return '';
+        return values[0];
+
+    def _first_definition_part(self, definition):
+        definition = definition.replace(';', ',').split(',');
+        for part in definition:
+            part = part.strip();
+            if part != '':
+                return part;
+        return '';
+
+    def _component_already_in_result(self, components, character):
+        for component in components:
+            if component.character == character:
+                return True;
+        return False;
 
     def _has_character_info(self, makemeahanzi_path, character):
         try:
@@ -217,6 +339,7 @@ class Generator:
         return new_stroke_order;
 
     def _draw_header(self, canvas, title, font_size, y):
+        canvas.setFillColor(INK_COLOR);
         canvas.setFont(FONT_NAME, font_size);
         canvas.drawString(GRID_OFFSET, y, title);
         canvas.drawString(NAME_OFFSET, y, 'Name:');
@@ -230,7 +353,8 @@ class Generator:
             return;
 
         canvas.setDash(1, 2);
-        canvas.setStrokeColor(CMYKColor(0, 0, 0, 0.2));
+        canvas.setLineWidth(GUIDE_LINE_WIDTH);
+        canvas.setStrokeColor(GUIDE_COLOR);
 
         if guide == Guide.STAR or guide == Guide.CROSS_STAR:
             x1 = x;
@@ -252,7 +376,8 @@ class Generator:
             canvas.line(x1, y1, x2, y2);
             
         canvas.setDash();
-        canvas.setStrokeColor(CMYKColor(0, 0, 0, 1));
+        canvas.setLineWidth(GRID_LINE_WIDTH);
+        canvas.setStrokeColor(GRID_COLOR);
 
     def _prefill_character(self, working_dir, canvas, x, y, filename):
         size = SQUARE_SIZE - 2*SQUARE_PADDING
@@ -265,22 +390,24 @@ class Generator:
     def _draw_character_row(self, working_dir, canvas, character_info, y, guide): #TODO: refactor
         character_y = y - SQUARE_SIZE;
         radical_y = character_y - RADICAL_HEIGHT;
-        radical_pinyin_y = radical_y - RADICAL_PINYIN_HEIGHT
+        radical_info_y = radical_y - RADICAL_INFO_HEIGHT
 
         # draw layout
-        canvas.rect(GRID_OFFSET, radical_pinyin_y, \
-                SQUARE_SIZE, SQUARE_SIZE + RADICAL_HEIGHT + RADICAL_PINYIN_HEIGHT);
-        canvas.rect(GRID_OFFSET+SQUARE_SIZE, radical_pinyin_y, \
+        canvas.setLineWidth(GRID_LINE_WIDTH);
+        canvas.setStrokeColor(GRID_COLOR);
+        canvas.rect(GRID_OFFSET, radical_info_y, \
+                SQUARE_SIZE, SQUARE_SIZE + RADICAL_HEIGHT + RADICAL_INFO_HEIGHT);
+        canvas.rect(GRID_OFFSET+SQUARE_SIZE, radical_info_y, \
                 CHARACTER_ROW_WIDTH-SQUARE_SIZE, SQUARE_SIZE + RADICAL_HEIGHT \
-                + RADICAL_PINYIN_HEIGHT);
+                + RADICAL_INFO_HEIGHT);
         for i in range(0, int(CHARACTER_ROW_WIDTH/SQUARE_SIZE)):
             canvas.rect(GRID_OFFSET + i*SQUARE_SIZE, \
-                    radical_pinyin_y - SQUARE_SIZE, SQUARE_SIZE, SQUARE_SIZE);
-            self._draw_guide(canvas, GRID_OFFSET + i*SQUARE_SIZE, radical_pinyin_y, guide, working_dir, character_info);
+                    radical_info_y - SQUARE_SIZE, SQUARE_SIZE, SQUARE_SIZE);
+            self._draw_guide(canvas, GRID_OFFSET + i*SQUARE_SIZE, radical_info_y, guide, working_dir, character_info);
 
         if guide != Guide.CHARACTER:
             self._prefill_character(working_dir, canvas, GRID_OFFSET + SQUARE_PADDING, \
-                                radical_pinyin_y - SQUARE_PADDING, \
+                                radical_info_y - SQUARE_PADDING, \
                                 character_info.character + '0.png');
 
         # draw character
@@ -301,16 +428,12 @@ class Generator:
             canvas.drawImage(radical, \
                     radical_x, radical_y, radical_size, radical_size, mask='auto');
 
-        # draw radical pinyin
-        canvas.setFont(FONT_NAME, FONT_SIZE);
-        if should_draw_radical:
-            radical_pinyin = character_info.radical_pinyin[0];
-            radical_pinyin_w = stringWidth(radical_pinyin, FONT_NAME, FONT_SIZE);
-            radical_pinyin_x = GRID_OFFSET + (SQUARE_SIZE - radical_pinyin_w) / 2;
-            radical_pinyin_y += SQUARE_PADDING;
-            canvas.drawString(radical_pinyin_x, radical_pinyin_y, radical_pinyin);
+        # draw radical pinyin and meaning
+        self._draw_radical_info(canvas, character_info, radical_info_y);
 
         # draw pinyin
+        canvas.setFillColor(INK_COLOR);
+        canvas.setFont(FONT_NAME, FONT_SIZE);
         pinyin = character_info.pinyin[0];
         pinyin_w = stringWidth(pinyin, FONT_NAME, FONT_SIZE);
         pinyin_h = FONT_SIZE*0.8; # TODO
@@ -327,6 +450,7 @@ class Generator:
         definition = combine_and_shorten_definition(definition, \
                         DEFINITION_SEPARATOR, \
                         max_w, FONT_NAME, FONT_SIZE).text;
+        canvas.setFillColor(MUTED_TEXT_COLOR);
         canvas.drawString(definition_x, definition_y, definition);
 
         # draw stroke order
@@ -343,11 +467,72 @@ class Generator:
                     stroke_x, stroke_y, STROKE_SIZE, STROKE_SIZE, mask='auto');
             stroke_x += STROKE_SIZE + 2*STROKE_PADDING;
 
+        # draw components
+        components_y = stroke_y - COMPONENT_LINE_GAP - COMPONENT_FONT_SIZE;
+        components_w = CHARACTER_ROW_WIDTH - SQUARE_SIZE - 2*TEXT_PADDING;
+        self._draw_components(canvas, character_info, pinyin_x, \
+                components_y, components_w);
+
+    def _draw_components(self, canvas, character_info, x, y, max_w):
+        components = [component for component in character_info.components \
+                if component.pinyin != '' and component.definition != ''];
+        label = 'parts';
+        label_w = stringWidth(label, FONT_NAME, COMPONENT_LABEL_FONT_SIZE);
+        text_x = x + label_w + 5;
+        text_w = max_w - label_w - 5;
+
+        while len(components) >= 2:
+            text = COMPONENT_SEPARATOR.join( \
+                    [self._component_detail_text(component) for component in \
+                            components]);
+            if stringWidth(text, FONT_NAME, COMPONENT_FONT_SIZE) <= text_w:
+                canvas.setFillColor(LIGHT_TEXT_COLOR);
+                canvas.setFont(FONT_NAME, COMPONENT_LABEL_FONT_SIZE);
+                canvas.drawString(x, y + 1, label);
+                canvas.setFillColor(MUTED_TEXT_COLOR);
+                canvas.setFont(FONT_NAME, COMPONENT_FONT_SIZE);
+                canvas.drawString(text_x, y, text);
+                return True;
+            components.pop();
+        return False;
+
+    def _component_detail_text(self, component):
+        return component.character + ' ' + component.pinyin + ': ' + \
+                component.definition;
+
+    def _draw_radical_info(self, canvas, character_info, radical_info_y):
+        if len(character_info.radical_pinyin) > 0:
+            radical_pinyin = character_info.radical_pinyin[0];
+            self._draw_centered_text(canvas, radical_pinyin, \
+                    RADICAL_PINYIN_FONT_SIZE, radical_info_y + \
+                    RADICAL_DEFINITION_HEIGHT + 1, MUTED_TEXT_COLOR);
+
+        radical_definition = self._shorten_definition_for_width( \
+                character_info.radical_definition, SQUARE_SIZE - 2*SQUARE_PADDING, \
+                RADICAL_DEFINITION_FONT_SIZE);
+        if radical_definition != '':
+            self._draw_centered_text(canvas, radical_definition, \
+                    RADICAL_DEFINITION_FONT_SIZE, radical_info_y + 2, \
+                    LIGHT_TEXT_COLOR);
+
+    def _draw_centered_text(self, canvas, text, font_size, y, color):
+        canvas.setFillColor(color);
+        canvas.setFont(FONT_NAME, font_size);
+        text_w = stringWidth(text, FONT_NAME, font_size);
+        text_x = GRID_OFFSET + (SQUARE_SIZE - text_w) / 2;
+        canvas.drawString(text_x, y, text);
+
+    def _shorten_definition_for_width(self, definition, max_w, font_size):
+        definition = definition.replace(';', ',').split(',');
+        definition = [text.strip() for text in definition if text.strip() != ''];
+        return self._combine_definition_or_empty(definition, max_w, font_size);
+
     def _draw_footer(self, canvas, font_size, y):
         text1 = 'Created with ' + PROGRAM_FULLNAME;
         text2 = PROGRAM_WEBSITE;
         text2_w = stringWidth(text2, FONT_NAME, FOOTER_FONT_SIZE);
         text2_x = PAGE_SIZE[0]-GRID_OFFSET-text2_w;
+        canvas.setFillColor(MUTED_TEXT_COLOR);
         canvas.setFont(FONT_NAME, font_size);
         canvas.drawString(GRID_OFFSET, y, text1);
         canvas.drawString(text2_x, y, text2);
@@ -356,6 +541,7 @@ class Generator:
                         text2_x + text2_w, y + 0.8*FONT_SIZE));
 
     def _draw_page_number(self, canvas, page_number, font_size):
+        canvas.setFillColor(MUTED_TEXT_COLOR);
         canvas.setFont(FONT_NAME, font_size);
         canvas.drawString(PAGE_SIZE[0]-PAGE_NUMBER_X_OFFSET, PAGE_NUMBER_Y_OFFSET, \
                 str(int(page_number)));
@@ -395,13 +581,18 @@ class Generator:
         yto_word = yto - WORD_OFFSET;
         ymid = int(yto_word/2);
         if top_translation == '':
+            canvas.setStrokeColor(GRID_COLOR);
+            canvas.setLineWidth(GRID_LINE_WIDTH);
             draw_opened_top_summation_curve(canvas, \
                                             SUMMATION_FROM_X+SUMMATION_OFFSET, \
                                             SUMMATION_OFFSET, GRID_OFFSET, \
                                             yto);
             return;
+        canvas.setFillColor(MUTED_TEXT_COLOR);
         draw_vertical_text(canvas, FONT_NAME, WORD_FONT_SIZE, SUMMATION_FROM_X, \
                             ymid, top_translation);
+        canvas.setStrokeColor(GRID_COLOR);
+        canvas.setLineWidth(GRID_LINE_WIDTH);
         draw_top_summation_curve(canvas,
                                     SUMMATION_FROM_X+SUMMATION_OFFSET, \
                                     SUMMATION_OFFSET, GRID_OFFSET, \
@@ -411,8 +602,11 @@ class Generator:
         yfrom = FIRST_CHARACTER_ROW_Y - (end_index+1)*CHARACTER_ROW_HEIGHT;
         yfrom_word = yfrom + WORD_OFFSET;
         ymid = PAGE_SIZE[1] - int((PAGE_SIZE[1]-yfrom_word)/2);
+        canvas.setFillColor(MUTED_TEXT_COLOR);
         draw_vertical_text(canvas, FONT_NAME, WORD_FONT_SIZE, \
                             SUMMATION_FROM_X, ymid, bottom_translation);
+        canvas.setStrokeColor(GRID_COLOR);
+        canvas.setLineWidth(GRID_LINE_WIDTH);
         draw_bottom_summation_curve(canvas, SUMMATION_FROM_X+SUMMATION_OFFSET, \
                                     yfrom, GRID_OFFSET, \
                                     PAGE_SIZE[1]-SUMMATION_OFFSET);
@@ -424,8 +618,11 @@ class Generator:
         ymid = yto-WORD_OFFSET-h_word/2;
         text = self._combine_definition_or_empty(word.definition, h, \
                                                 WORD_FONT_SIZE);
+        canvas.setFillColor(MUTED_TEXT_COLOR);
         draw_vertical_text(canvas, FONT_NAME, WORD_FONT_SIZE, \
                                     SUMMATION_FROM_X, ymid, text);
+        canvas.setStrokeColor(GRID_COLOR);
+        canvas.setLineWidth(GRID_LINE_WIDTH);
         draw_full_summation_curve(canvas, SUMMATION_FROM_X+SUMMATION_OFFSET, \
                                     yto-h, GRID_OFFSET, yto);
 
@@ -441,6 +638,7 @@ class Generator:
     # TODO: this should return list of words not found
     # and main should display them as warnings
     def generate_infos(self, makemeahanzi_path, cedict_path, working_dir, characters):
+        characters = ''.join(characters.split());
         if ( len(characters) == 0 ):
             raise GenException('No characters provided');
         manager = WordManager(characters, cedict_path);

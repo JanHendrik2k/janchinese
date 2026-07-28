@@ -26,6 +26,7 @@ def parse_pleco_export(export_text, character_is_available=None):
     if export_text == None or export_text.strip() == '':
         raise GenException('Pleco export is empty')
 
+    single_character_overrides = _single_character_overrides(export_text)
     characters = []
     character_overrides = []
     words = []
@@ -33,7 +34,7 @@ def parse_pleco_export(export_text, character_is_available=None):
 
     for line_number, raw_line in enumerate(export_text.splitlines(), 1):
         line = raw_line.lstrip('\ufeff').strip()
-        if line == '':
+        if line == '' or line.startswith('//'):
             continue
 
         parts = line.split('\t', 2)
@@ -77,14 +78,17 @@ def parse_pleco_export(export_text, character_is_available=None):
         begin_index = len(characters)
         characters.extend(hanzi)
         end_index = len(characters) - 1
+        entry_character_overrides = _character_overrides_for_entry(
+            hanzi,
+            pinyin,
+            definition,
+            single_character_overrides
+        )
+        character_overrides.extend(entry_character_overrides)
 
         if len(hanzi) == 1:
-            character_overrides.append(CharacterOverride(
-                pinyin,
-                _definition_for_character(definition)
-            ))
+            continue
         else:
-            character_overrides.extend([None] * len(hanzi))
             if len(hanzi) > MAX_PLECO_WORD_CHARACTERS:
                 warnings.append(
                     'Skipped word definition for "' + headword +
@@ -107,6 +111,76 @@ def parse_pleco_export(export_text, character_is_available=None):
         words,
         warnings
     )
+
+
+def _single_character_overrides(export_text):
+    overrides = {}
+    for raw_line in export_text.splitlines():
+        line = raw_line.lstrip('\ufeff').strip()
+        if line == '' or line.startswith('//'):
+            continue
+
+        parts = line.split('\t', 2)
+        if len(parts) < 2:
+            continue
+
+        headword = parts[0].strip()
+        hanzi = ''.join([c for c in headword if is_hanzi(c)])
+        if len(hanzi) != 1:
+            continue
+
+        definition = ''
+        if len(parts) >= 3:
+            definition = _normalize_definition(parts[2])
+        overrides[hanzi] = CharacterOverride(
+            _normalize_text(parts[1]),
+            _definition_for_character(definition)
+        )
+    return overrides
+
+
+def _character_overrides_for_entry(hanzi, pinyin, definition, single_character_overrides):
+    if len(hanzi) == 1:
+        return [CharacterOverride(
+            pinyin,
+            _definition_for_character(definition)
+        )]
+
+    pinyin_parts = _split_pinyin_for_characters(pinyin, len(hanzi))
+    overrides = []
+    for index, character in enumerate(hanzi):
+        character_override = single_character_overrides.get(character)
+        character_pinyin = ''
+        character_definition = ''
+        if pinyin_parts != None:
+            character_pinyin = pinyin_parts[index]
+        elif character_override != None:
+            character_pinyin = character_override.pinyin
+
+        if character_override != None:
+            character_definition = character_override.definition
+
+        if character_pinyin != '' or character_definition != '':
+            overrides.append(CharacterOverride(character_pinyin, character_definition))
+        else:
+            overrides.append(None)
+    return overrides
+
+
+def _split_pinyin_for_characters(pinyin, character_count):
+    pinyin = _normalize_text(pinyin)
+    if pinyin == '':
+        return None
+
+    numbered_parts = re.findall(r'[A-Za-züÜvV:]+[1-5]', pinyin)
+    if len(numbered_parts) == character_count:
+        return numbered_parts
+
+    spaced_parts = [part for part in re.split(r'\s+', pinyin) if part != '']
+    if len(spaced_parts) == character_count:
+        return spaced_parts
+
+    return None
 
 
 def is_hanzi(character):

@@ -11,6 +11,7 @@ Allows one to generate Chinese practice worksheets.
 * Radicals
 * Words
 * Pleco list imports
+* Anki APKG flashcard export from Pleco uploads or reviewed vocabulary details
 * Customizable pinyin and translation
 * Customizable title and grid style
 
@@ -21,7 +22,7 @@ Allows one to generate Chinese practice worksheets.
 * reportlab
 * flask
 * [SourceHanSansTC-Normal.ttf](https://github.com/be5invis/source-han-sans-ttf/releases)
-* [TagManager](https://maxfavilli.com/jquery-tag-manager)
+* Node.js and npm
 
 ## Words
 * Use parentheses to group multiple characters together. This will add definition of such words into the sheet.
@@ -29,6 +30,7 @@ Allows one to generate Chinese practice worksheets.
 ### Setup
 Prerequisites:
 * Python 3.10
+* Node.js 20.19+ or 22.12+
 * `pipenv`
 * `7z` (for example `brew install p7zip` on macOS)
 * Cairo (for example `brew install cairo` on macOS)
@@ -36,6 +38,7 @@ Prerequisites:
 ```
 python3 -m pip install --user pipenv
 pipenv install
+cd frontend && npm install && cd ..
 sh setup.sh
 ```
 See also: [Windows 10 64-bit notes](https://github.com/lucivpav/cwg/wiki/Windows-10-64-bit-installation-notes)
@@ -67,8 +70,33 @@ To point it at a different backend, open the page with an `api` query parameter:
 http://127.0.0.1:8000/?api=http://127.0.0.1:5002
 ```
 
+The web UI is a React + TypeScript + Vite app. For frontend-only development:
+
+```
+make run-frontend
+```
+
+To create a production frontend build:
+
+```
+make frontend-build
+```
+
+Reading story generation uses the Gemini API from the backend. Set an API key before starting the app:
+
+```
+export GEMINI_API_KEY=your_api_key_here
+```
+
+You can optionally override the story model:
+
+```
+export GEMINI_STORY_MODEL=gemini-3.1-flash-lite
+```
+
 Use **Upload Pleco List** in the web UI to import a Pleco tab-separated text export.
 The importer reads the headword, numeric pinyin, and definition columns, then lets you edit the generated pinyin and definitions before creating the PDF.
+Use **Create Anki flashcards** to download an `.apkg` deck with recognition and recall cards. With a Pleco upload, the deck uses the Pleco headword, tone-mark pinyin, definition, and extracted examples. Without a Pleco upload, the deck uses the reviewed character and grouped-word details shown in the editor.
 
 ## Running with Docker
 The Docker build downloads the Make Me a Hanzi dataset, CEDICT, TagManager, and the Source Han Sans font, so the build needs internet access.
@@ -83,6 +111,7 @@ docker run --rm -p 8000:8000 -p 5002:5002 chinese-worksheet-generator:local
 Or use Docker Compose:
 
 ```
+export GEMINI_API_KEY=your_api_key_here
 docker compose up --build
 ```
 

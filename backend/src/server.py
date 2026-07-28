@@ -14,6 +14,9 @@ from exceptions import GenException
 from threading import Lock
 from generator import Generator, \
                 CHARACTERS_FILE, WORDS_FILE, SHEET_FILE
+from anki_apkg import generate_anki_apkg, generate_anki_apkg_from_details
+from story_pdf import generate_story_pdf
+from story_ai import generate_reading_stories
 
 MAKEMEAHANZI_PATH = '';
 CEDICT_PATH = '';
@@ -84,6 +87,40 @@ class GeneratePlecoInfos(Resource):
             result['warnings'] = warnings;
         return jsonpify(result);
 
+class GenerateAnkiApkg(Resource):
+    def post(self):
+        uploaded_file = request.files.get('file');
+
+        try:
+            if uploaded_file != None:
+                content = uploaded_file.read(MAX_PLECO_UPLOAD_BYTES + 1);
+                if len(content) > MAX_PLECO_UPLOAD_BYTES:
+                    raise GenException('Pleco export is too large');
+                try:
+                    pleco_export = content.decode('utf-8-sig');
+                except UnicodeDecodeError:
+                    raise GenException('Pleco export must be a UTF-8 text file');
+                apkg = generate_anki_apkg(pleco_export);
+            elif request.is_json:
+                request_args = request.get_json(silent=True);
+                if request_args == None:
+                    raise GenException('Invalid Anki flashcard details');
+                apkg = generate_anki_apkg_from_details(request_args);
+            else:
+                raise GenException('No Anki flashcard source provided');
+        except GenException as e:
+            return {'error': str(e)}, 400;
+        except Exception as e:
+            return {'error': 'Failed to generate Anki flashcards'}, 400;
+
+        return send_file(
+            apkg,
+            mimetype='application/octet-stream',
+            as_attachment=True,
+            download_name='pleco-flashcards.apkg',
+            max_age=-1
+        );
+
 class GenerateSheet(Resource):
     def get(self):
         return self._generate(request.args);
@@ -145,6 +182,49 @@ class RetrieveSheet(Resource):
                         mimetype='application/pdf', \
                         max_age=-1);
         return pdf;
+
+class GenerateStoryPdf(Resource):
+    def post(self):
+        if not request.is_json:
+            return {'error': 'Invalid parameters'}, 400;
+
+        request_args = request.get_json(silent=True);
+        if request_args == None:
+            return {'error': 'Invalid parameters'}, 400;
+
+        try:
+            pdf = generate_story_pdf(
+                request_args.get('title'),
+                request_args.get('stories')
+            );
+        except Exception as e:
+            return {'error': 'Failed to generate story PDF'}, 400;
+
+        return send_file(
+            pdf,
+            mimetype='application/pdf',
+            as_attachment=True,
+            download_name='reading-stories.pdf',
+            max_age=-1
+        );
+
+class GenerateReadingStories(Resource):
+    def post(self):
+        if not request.is_json:
+            return {'error': 'Invalid parameters'}, 400;
+
+        request_args = request.get_json(silent=True);
+        if request_args == None:
+            return {'error': 'Invalid parameters'}, 400;
+
+        try:
+            stories = generate_reading_stories(request_args);
+        except GenException as e:
+            return {'error': str(e)}, 400;
+        except Exception as e:
+            return {'error': INTERNAL_ERROR_MSG}, 400;
+
+        return jsonpify(stories);
 
 class RetrieveCount(Resource):
     def get(self):
@@ -298,8 +378,11 @@ def main(argv):
     api = Api(app);
     api.add_resource(GenerateInfos, '/generate_infos');
     api.add_resource(GeneratePlecoInfos, '/generate_pleco_infos');
+    api.add_resource(GenerateAnkiApkg, '/generate_anki_apkg');
     api.add_resource(GenerateSheet, '/generate_sheet');
     api.add_resource(RetrieveSheet, '/retrieve_sheet');
+    api.add_resource(GenerateStoryPdf, '/generate_story_pdf');
+    api.add_resource(GenerateReadingStories, '/generate_reading_stories');
     api.add_resource(RetrieveCount, '/retrieve_count');
     app.run(host='0.0.0.0', port='5002', threaded=True);
 if __name__ == '__main__':

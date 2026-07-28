@@ -1,4 +1,4 @@
-.PHONY: init setup test run run-backend run-frontend docker-build docker-run
+.PHONY: init setup test run run-backend run-frontend frontend-install frontend-build docker-build docker-run
 
 DOCKER_IMAGE ?= chinese-worksheet-generator:local
 
@@ -11,6 +11,7 @@ init: setup
 	pip install codecov
 	pipenv install
 	pipenv install --dev
+	cd frontend && npm install
 
 setup:
 	./setup.sh
@@ -26,7 +27,13 @@ run-backend:
 	cd backend && PYTHONPATH=src MAKEMEAHANZI=$(CURDIR)/makemeahanzi CEDICT=$(CURDIR)/cedict $(CAIRO_ENV) $(BACKEND_PYTHON) src/server.py
 
 run-frontend:
-	cd frontend && python3 -m http.server 8000 --bind 127.0.0.1
+	cd frontend && npm run dev -- --host 127.0.0.1 --port 8000
+
+frontend-install:
+	cd frontend && npm install
+
+frontend-build:
+	cd frontend && npm run build
 
 docker-build:
 	docker build -t $(DOCKER_IMAGE) .
