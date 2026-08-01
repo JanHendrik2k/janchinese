@@ -4,11 +4,12 @@ set -eu
 ROOT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 BACKEND_DIR="$ROOT_DIR/backend"
 FRONTEND_DIR="$ROOT_DIR/frontend"
-BACKEND_HOST="0.0.0.0"
-BACKEND_PORT="5002"
+BACKEND_HOST="${CWG_BACKEND_HOST:-0.0.0.0}"
+BACKEND_PORT="${CWG_BACKEND_PORT:-5002}"
 BACKEND_URL="http://127.0.0.1:$BACKEND_PORT"
 FRONTEND_HOST="${CWG_FRONTEND_HOST:-127.0.0.1}"
 FRONTEND_PORT="${CWG_FRONTEND_PORT:-8000}"
+BACKEND_SERVER="${CWG_BACKEND_SERVER:-dev}"
 BACKEND_RUNNER=""
 BACKEND_PID=""
 HOMEBREW_LIBRARY_PATHS=""
@@ -41,7 +42,7 @@ wait_for_backend() {
 
     attempts=0
     while [ "$attempts" -lt 30 ]; do
-        if curl -fsS "$BACKEND_URL/retrieve_count" >/dev/null 2>&1; then
+        if curl -fsS "$BACKEND_URL/health" >/dev/null 2>&1; then
             return 0
         fi
         if ! kill -0 "$BACKEND_PID" 2>/dev/null; then
@@ -122,7 +123,22 @@ echo "Starting backend at $BACKEND_URL"
     export PYTHONPATH=src
     export MAKEMEAHANZI="$ROOT_DIR/makemeahanzi"
     export CEDICT="$ROOT_DIR/cedict"
-    if [ "$BACKEND_RUNNER" = "pipenv" ]; then
+    export CWG_BACKEND_HOST="$BACKEND_HOST"
+    export CWG_BACKEND_PORT="$BACKEND_PORT"
+    if [ "$BACKEND_SERVER" = "gunicorn" ]; then
+        if ! command -v gunicorn >/dev/null 2>&1; then
+            echo "CWG_BACKEND_SERVER=gunicorn was requested but gunicorn is not installed."
+            exit 1
+        fi
+        exec gunicorn \
+            --bind "$BACKEND_HOST:$BACKEND_PORT" \
+            --workers "${CWG_GUNICORN_WORKERS:-2}" \
+            --threads "${CWG_GUNICORN_THREADS:-4}" \
+            --timeout "${CWG_GUNICORN_TIMEOUT:-120}" \
+            --access-logfile - \
+            --error-logfile - \
+            wsgi:app
+    elif [ "$BACKEND_RUNNER" = "pipenv" ]; then
         pipenv run python src/server.py
     else
         "$BACKEND_RUNNER" src/server.py

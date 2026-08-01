@@ -1,4 +1,4 @@
-import type { CharacterInfo, CountResponse, InfosResponse, ReadingStory, SheetResponse, StoryLength, StoryLevel, WordInfo } from "./types";
+import type { CharacterInfo, CountResponse, InfosResponse, ReadingStory, SheetResponse, StoryLength, StoryLevel, UsageStatsResponse, WordInfo } from "./types";
 
 const DEFAULT_API_URL = "http://127.0.0.1:5002";
 const GENERATOR_UNAVAILABLE_MSG = "Generator is unavailable. Please try again later.";
@@ -31,6 +31,12 @@ export function getApiUrl() {
 
 export const API_URL = getApiUrl();
 
+const JSON_HEADERS = {
+  "Content-Type": "application/json"
+};
+
+const CREDENTIALS: RequestCredentials = "include";
+
 async function readJson<T>(response: Response): Promise<T> {
   let payload: unknown;
   try {
@@ -50,13 +56,26 @@ async function readJson<T>(response: Response): Promise<T> {
 }
 
 export async function retrieveCount() {
-  const response = await fetch(`${API_URL}/retrieve_count`);
+  const response = await fetch(`${API_URL}/retrieve_count`, {
+    credentials: CREDENTIALS
+  });
   return readJson<CountResponse>(response);
 }
 
+export async function retrieveUsageStats() {
+  const response = await fetch(`${API_URL}/usage_stats`, {
+    credentials: CREDENTIALS
+  });
+  return readJson<UsageStatsResponse>(response);
+}
+
 export async function generateInfos(characters: string) {
-  const params = new URLSearchParams({ characters });
-  const response = await fetch(`${API_URL}/generate_infos?${params.toString()}`);
+  const response = await fetch(`${API_URL}/generate_infos`, {
+    method: "POST",
+    credentials: CREDENTIALS,
+    headers: JSON_HEADERS,
+    body: JSON.stringify({ characters })
+  });
   return readJson<InfosResponse>(response);
 }
 
@@ -66,6 +85,7 @@ export async function generatePlecoInfos(file: File) {
 
   const response = await fetch(`${API_URL}/generate_pleco_infos`, {
     method: "POST",
+    credentials: CREDENTIALS,
     body: formData
   });
 
@@ -79,16 +99,14 @@ interface GenerateAnkiApkgPayload {
 }
 
 export async function generateAnkiApkg(source: File | GenerateAnkiApkgPayload) {
-  const init: RequestInit = { method: "POST" };
+  const init: RequestInit = { method: "POST", credentials: CREDENTIALS };
 
   if (source instanceof File) {
     const formData = new FormData();
     formData.append("file", source);
     init.body = formData;
   } else {
-    init.headers = {
-      "Content-Type": "application/json"
-    };
+    init.headers = JSON_HEADERS;
     init.body = JSON.stringify(source);
   }
 
@@ -113,9 +131,8 @@ export async function generateAnkiApkg(source: File | GenerateAnkiApkgPayload) {
 export async function generateSheet(payload: Record<string, string>) {
   const response = await fetch(`${API_URL}/generate_sheet`, {
     method: "POST",
-    headers: {
-      "Content-Type": "application/json"
-    },
+    credentials: CREDENTIALS,
+    headers: JSON_HEADERS,
     body: JSON.stringify(payload)
   });
 
@@ -124,7 +141,9 @@ export async function generateSheet(payload: Record<string, string>) {
 
 export async function retrieveSheet(id: string) {
   const params = new URLSearchParams({ id });
-  const response = await fetch(`${API_URL}/retrieve_sheet?${params.toString()}`);
+  const response = await fetch(`${API_URL}/retrieve_sheet?${params.toString()}`, {
+    credentials: CREDENTIALS
+  });
   if (!response.ok) {
     throw new Error(GENERATOR_UNAVAILABLE_MSG);
   }
@@ -135,9 +154,8 @@ export async function retrieveSheet(id: string) {
 export async function generateStoryPdf(title: string, stories: ReadingStory[]) {
   const response = await fetch(`${API_URL}/generate_story_pdf`, {
     method: "POST",
-    headers: {
-      "Content-Type": "application/json"
-    },
+    credentials: CREDENTIALS,
+    headers: JSON_HEADERS,
     body: JSON.stringify({ title, stories })
   });
 
@@ -170,11 +188,23 @@ interface GenerateReadingStoriesPayload {
 export async function generateReadingStories(payload: GenerateReadingStoriesPayload) {
   const response = await fetch(`${API_URL}/generate_reading_stories`, {
     method: "POST",
-    headers: {
-      "Content-Type": "application/json"
-    },
+    credentials: CREDENTIALS,
+    headers: JSON_HEADERS,
     body: JSON.stringify(payload)
   });
 
   return readJson<{ stories: ReadingStory[] }>(response);
+}
+
+export async function trackClientEvent(event: string, metadata?: Record<string, string | number | boolean>) {
+  try {
+    await fetch(`${API_URL}/client_event`, {
+      method: "POST",
+      credentials: CREDENTIALS,
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ event, metadata: metadata ?? {} })
+    });
+  } catch {
+    // Usage tracking should never interrupt worksheet creation.
+  }
 }

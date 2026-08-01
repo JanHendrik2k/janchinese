@@ -13,8 +13,11 @@ frontend/.vite/
 examples/
 pleco/
 backend/.coverage
+backend/data/
 backend/count.txt
 backend/errors.log
+backend/cwg.sqlite3
+backend/session_secret
 sheet.pdf
 SourceHanSans*.ttf
 backend/src/character_infos.json

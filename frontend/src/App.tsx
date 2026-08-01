@@ -21,7 +21,7 @@ import {
   useRef,
   useState
 } from "react";
-import { API_URL, generateAnkiApkg, generateInfos, generatePlecoInfos, generateReadingStories, generateSheet, generateStoryPdf, retrieveCount, retrieveSheet } from "./api";
+import { API_URL, generateAnkiApkg, generateInfos, generatePlecoInfos, generateReadingStories, generateSheet, generateStoryPdf, retrieveCount, retrieveSheet, trackClientEvent } from "./api";
 import type { CharacterInfo, Guide, ReadingStory, StoryLength, StoryLevel, StrokeOrderColor, WordInfo } from "./types";
 
 const DEFAULT_CHARACTERS = "馬( 不錯)我（你好）阿了子（打算）";
@@ -108,6 +108,7 @@ function App() {
     retrieveCount()
       .then((response) => setGeneratedCount(response.count))
       .catch(() => setGeneratedCount("N/A"));
+    trackClientEvent("app_loaded");
   }, []);
 
   useEffect(() => {
@@ -263,6 +264,10 @@ function App() {
   function handleCreateReadingStory() {
     setStoryError(null);
     setIsStoryPanelOpen(true);
+    trackClientEvent("story_panel_opened", {
+      characters: characterInfos.length,
+      words: wordInfos.length
+    });
   }
 
   async function handleGenerateStories() {
@@ -366,6 +371,7 @@ function App() {
         <div className="topbar-meta">
           <span>{generatedCount === "N/A" ? "Count unavailable" : `${generatedCount} generated`}</span>
           <span title={`Backend API: ${API_URL}`}>{generatedCount === "N/A" ? "API offline" : "API connected"}</span>
+          <span>No sign-in needed</span>
         </div>
       </header>
 
@@ -805,6 +811,10 @@ function App() {
           </div>
         </section>
       )}
+
+      <footer className="privacy-note">
+        Anonymous usage metrics protect capacity. Worksheet text and Pleco uploads are not stored in analytics.
+      </footer>
     </main>
   );
 }

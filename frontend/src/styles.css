@@ -1043,6 +1043,14 @@ select:focus {
   color: var(--muted);
 }
 
+.privacy-note {
+  margin-top: 24px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.45;
+  text-align: center;
+}
+
 .spin {
   animation: spin 900ms linear infinite;
 }

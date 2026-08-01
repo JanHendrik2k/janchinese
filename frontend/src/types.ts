@@ -29,6 +29,13 @@ export interface CountResponse {
   count: string;
 }
 
+export interface UsageStatsResponse {
+  worksheets: number;
+  stories: number;
+  anki_exports: number;
+  pleco_imports: number;
+}
+
 export type StoryLength = "short" | "medium" | "long";
 
 export type StoryLevel = "uploaded" | "easy_extra";

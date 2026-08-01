@@ -1,14 +1,18 @@
-dist: bionic
+dist: focal
 language: python
 
 python:
-  - "3.7"
+  - "3.10"
 
 install:
-  - make
+  - pip install pipenv
+  - pipenv install --dev
+  - cd frontend && npm install && cd ..
+  - sh setup.sh
 
 script:
   - make test
+  - make frontend-build
 
 after_success:
   - (cd backend; codecov)

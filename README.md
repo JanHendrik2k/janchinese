@@ -12,8 +12,10 @@ Allows one to generate Chinese practice worksheets.
 * Words
 * Pleco list imports
 * Anki APKG flashcard export from Pleco uploads or reviewed vocabulary details
+* Gemini-powered reading stories from reviewed vocabulary
 * Customizable pinyin and translation
 * Customizable title and grid style
+* No sign-in required; anonymous session cookies keep in-progress worksheets private
 
 ## Dependencies
 * [Make Me a Hanzi dataset](https://github.com/skishore/makemeahanzi)
@@ -98,6 +100,23 @@ Use **Upload Pleco List** in the web UI to import a Pleco tab-separated text exp
 The importer reads the headword, numeric pinyin, and definition columns, then lets you edit the generated pinyin and definitions before creating the PDF.
 Use **Create Anki flashcards** to download an `.apkg` deck with recognition and recall cards. With a Pleco upload, the deck uses the Pleco headword, tone-mark pinyin, definition, and extracted examples. Without a Pleco upload, the deck uses the reviewed character and grouped-word details shown in the editor.
 
+## Production notes
+The web app is designed to stay easy to use without accounts. The backend automatically issues an anonymous, signed, HTTP-only session cookie and stores worksheet files under server-side opaque IDs. Users never receive filesystem paths.
+
+Runtime data defaults to `backend/data` and includes generated worksheet workspaces, a SQLite usage database, and a generated session secret. Set these environment variables for deployment:
+
+```
+export CWG_DATA_DIR=/var/lib/cwg
+export CWG_SESSION_SECRET=long-random-secret
+export CWG_SECURE_COOKIES=1
+export CWG_CORS_ORIGINS=https://your-domain.example
+export CWG_WORKSHEET_TTL_SECONDS=86400
+```
+
+Tracking is first-party and anonymous. It records event counts, status codes, hashed client fingerprints, and small metadata such as character/word counts. Worksheet text and Pleco upload contents are not stored in analytics metadata.
+
+The Docker image runs the backend through Gunicorn. For direct production deployments, set `CWG_BACKEND_SERVER=gunicorn` and run `./run.sh` behind TLS/reverse proxy infrastructure.
+
 ## Running with Docker
 The Docker build downloads the Make Me a Hanzi dataset, CEDICT, TagManager, and the Source Han Sans font, so the build needs internet access.
 
@@ -121,7 +140,7 @@ Then open:
 http://127.0.0.1:8000
 ```
 
-Publish both ports because the browser frontend calls the backend API directly on port `5002`.
+Publish both ports because the browser frontend calls the backend API directly on port `5002`. For a public deployment, prefer a reverse proxy that serves the frontend and API from the same site and configure `CWG_CORS_ORIGINS` to that exact origin.
 
 ## Command line worksheet generation
 ### Generate worksheet
