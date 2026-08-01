@@ -1,6 +1,5 @@
 import {
   AlertCircle,
-  BookOpen,
   Check,
   Download,
   FileText,
@@ -22,6 +21,7 @@ import {
   useState
 } from "react";
 import { API_URL, generateAnkiApkg, generateInfos, generatePlecoInfos, generateReadingStories, generateSheet, generateStoryPdf, retrieveCount, retrieveSheet, trackClientEvent } from "./api";
+import SupportDialog from "./SupportDialog";
 import type { CharacterInfo, Guide, ReadingStory, StoryLength, StoryLevel, StrokeOrderColor, WordInfo } from "./types";
 
 const DEFAULT_CHARACTERS = "馬( 不錯)我（你好）阿了子（打算）";
@@ -82,9 +82,12 @@ function App() {
   const [includeGlossary, setIncludeGlossary] = useState(true);
   const [includeTranslation, setIncludeTranslation] = useState(false);
   const [readingStories, setReadingStories] = useState<ReadingStory[]>([]);
-  const [sheetReady, setSheetReady] = useState(false);
+  const [hasCompletedExport, setHasCompletedExport] = useState(false);
   const [generatedCount, setGeneratedCount] = useState("...");
+  const [generationScrollRequest, setGenerationScrollRequest] = useState(0);
+  const [isSupportDialogOpen, setIsSupportDialogOpen] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const generationActionsRef = useRef<HTMLDivElement>(null);
 
   const inputVocabularyCharacters = useMemo(() => countInputVocabularyCharacters(charactersInput), [charactersInput]);
   const isInputOverLimit = inputVocabularyCharacters > MAX_INPUT_CHARACTERS;
@@ -102,7 +105,7 @@ function App() {
   const unusedStoryVocabCharacters = Math.max(0, availableStoryVocabCharacters - storyVocabCharacters);
   const storyPlanSummary = useMemo(() => formatStoryPlan(storyPlan), [storyPlan]);
   const hasInfos = worksheetId !== null && characterInfos.length > 0;
-  const activeStep = sheetReady ? 3 : hasInfos ? 2 : 1;
+  const activeStep = hasCompletedExport ? 3 : hasInfos ? 2 : 1;
 
   useEffect(() => {
     retrieveCount()
@@ -115,8 +118,22 @@ function App() {
     setStoryPlan(getDefaultStoryPlan(storyTerms));
   }, [storyTermsKey]);
 
+  useEffect(() => {
+    if (generationScrollRequest === 0) {
+      return;
+    }
+
+    generationActionsRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, [generationScrollRequest]);
+
+  function completeExport(exportType: "worksheet" | "anki" | "reading_story") {
+    setHasCompletedExport(true);
+    setIsSupportDialogOpen(true);
+    trackClientEvent("support_prompt_opened", { export_type: exportType });
+  }
+
   function markSheetDirty() {
-    setSheetReady(false);
+    setHasCompletedExport(false);
     setSheetError(null);
     setAnkiError(null);
     setReadingStories([]);
@@ -128,7 +145,7 @@ function App() {
     setCharacterInfos([]);
     setWordInfos([]);
     setWarnings([]);
-    setSheetReady(false);
+    setHasCompletedExport(false);
     setSheetError(null);
     setAnkiError(null);
     setReadingStories([]);
@@ -140,7 +157,6 @@ function App() {
     setError(null);
     setPlecoImport(null);
     setPlecoFile(null);
-    resetGeneratedData();
     setIsLoadingInfos(true);
 
     try {
@@ -150,10 +166,20 @@ function App() {
         return;
       }
 
-      setWorksheetId(response.id ?? null);
-      setCharacterInfos(response.characters ?? []);
+      const generatedWorksheetId = response.id ?? null;
+      const generatedCharacters = response.characters ?? [];
+      setWorksheetId(generatedWorksheetId);
+      setCharacterInfos(generatedCharacters);
       setWordInfos(response.words ?? []);
       setWarnings(response.warnings ?? []);
+      setHasCompletedExport(false);
+      setSheetError(null);
+      setAnkiError(null);
+      setReadingStories([]);
+      setStoryError(null);
+      if (generatedWorksheetId !== null && generatedCharacters.length > 0) {
+        setGenerationScrollRequest((current) => current + 1);
+      }
     } catch (caught) {
       setError(getErrorMessage(caught));
     } finally {
@@ -223,7 +249,7 @@ function App() {
 
       const blob = await retrieveSheet(worksheetId);
       downloadBlob(blob, `${sanitizeFilename(title) || "worksheet"}.pdf`);
-      setSheetReady(true);
+      completeExport("worksheet");
       retrieveCount()
         .then((countResponse) => setGeneratedCount(countResponse.count))
         .catch(() => undefined);
@@ -254,6 +280,7 @@ function App() {
         ? sanitizeFilename(plecoFile.name.replace(/\.[^/.]+$/, "")) || "pleco-flashcards"
         : sanitizeFilename(title) || "vocabulary";
       downloadBlob(blob, `${baseName}.apkg`);
+      completeExport("anki");
     } catch (caught) {
       setAnkiError(getErrorMessage(caught));
     } finally {
@@ -309,6 +336,7 @@ function App() {
     try {
       const blob = await generateStoryPdf("Reading Stories", readingStories);
       downloadBlob(blob, `${sanitizeFilename(title) || "reading-stories"}-stories.pdf`);
+      completeExport("reading_story");
     } catch (caught) {
       setStoryError(getErrorMessage(caught));
     } finally {
@@ -482,7 +510,7 @@ function App() {
           {error && <Notice tone="error" messages={[error]} />}
           {warnings.length > 0 && <Notice tone="warning" messages={warnings} />}
 
-          <div className="actions-row">
+          <div className="actions-row" ref={generationActionsRef}>
             <button className="primary-button" type="submit" disabled={isLoadingInfos || plecoImport !== null || isInputOverLimit}>
               {isLoadingInfos ? <LoaderCircle className="spin" size={18} aria-hidden="true" /> : <Sparkles size={18} aria-hidden="true" />}
               Generate info
@@ -511,14 +539,14 @@ function App() {
           </div>
 
           <div className="output-actions" aria-label="Output actions">
-            <button className="primary-button" type="button" disabled={!hasInfos || isGeneratingSheet} onClick={handleCreateWorksheet}>
+            <button className="primary-button" type="button" disabled={!hasInfos || isLoadingInfos || isGeneratingSheet} onClick={handleCreateWorksheet}>
               {isGeneratingSheet ? <LoaderCircle className="spin" size={18} aria-hidden="true" /> : <Download size={18} aria-hidden="true" />}
               Create worksheet
             </button>
             <button
-              className="secondary-button"
+              className="primary-button"
               type="button"
-              disabled={!hasInfos || isGeneratingAnki}
+              disabled={!hasInfos || isLoadingInfos || isGeneratingAnki}
               title={
                 !hasInfos
                   ? "Generate vocabulary information first"
@@ -528,10 +556,10 @@ function App() {
               }
               onClick={handleCreateAnkiFlashcards}
             >
-              {isGeneratingAnki ? <LoaderCircle className="spin" size={18} aria-hidden="true" /> : <BookOpen size={18} aria-hidden="true" />}
+              {isGeneratingAnki ? <LoaderCircle className="spin" size={18} aria-hidden="true" /> : <Download size={18} aria-hidden="true" />}
               Create Anki flashcards
             </button>
-            <button className="secondary-button" type="button" disabled={!hasInfos} onClick={handleCreateReadingStory}>
+            <button className="secondary-button" type="button" disabled={!hasInfos || isLoadingInfos} onClick={handleCreateReadingStory}>
               <FileText size={18} aria-hidden="true" />
               Create reading story
             </button>
@@ -699,7 +727,7 @@ function App() {
                 {isGeneratingStories ? <LoaderCircle className="spin" size={18} aria-hidden="true" /> : <Sparkles size={18} aria-hidden="true" />}
                 {readingStories.length > 0 ? "Regenerate" : "Generate story preview"}
               </button>
-              <button className="secondary-button" type="button" disabled={readingStories.length === 0 || isDownloadingStories} onClick={handleDownloadStoryPdf}>
+              <button className="primary-button" type="button" disabled={readingStories.length === 0 || isDownloadingStories} onClick={handleDownloadStoryPdf}>
                 {isDownloadingStories ? <LoaderCircle className="spin" size={18} aria-hidden="true" /> : <Download size={18} aria-hidden="true" />}
                 Download story PDF
               </button>
@@ -760,6 +788,9 @@ function App() {
             <div>
               <p className="eyebrow">Review</p>
               <h2>Edit generated details</h2>
+              <p className="section-hint">
+                If necessary, adjust pinyin and definitions here before creating a worksheet, Anki flashcards, or reading stories.
+              </p>
             </div>
           </div>
 
@@ -815,6 +846,12 @@ function App() {
       <footer className="privacy-note">
         Anonymous usage metrics protect capacity. Worksheet text and Pleco uploads are not stored in analytics.
       </footer>
+
+      <SupportDialog
+        isOpen={isSupportDialogOpen}
+        onClose={() => setIsSupportDialogOpen(false)}
+        onDonate={() => trackClientEvent("support_kofi_opened")}
+      />
     </main>
   );
 }

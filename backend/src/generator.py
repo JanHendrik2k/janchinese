@@ -19,6 +19,7 @@ from exceptions import GenException
 from combine_and_shorten_definition import combine_and_shorten_definition
 from word_manager import Word, WordManager
 from pleco import parse_pleco_export
+from worksheet_pdf import WorksheetRenderer, select_stroke_steps
 from draw import draw_full_summation_curve, \
                     draw_vertical_text, \
                     draw_bottom_summation_curve, \
@@ -91,6 +92,14 @@ GRID_COLOR = CMYKColor(0, 0, 0, 0.78);
 GUIDE_COLOR = CMYKColor(0, 0, 0, 0.16);
 MUTED_TEXT_COLOR = CMYKColor(0, 0, 0, 0.72);
 LIGHT_TEXT_COLOR = CMYKColor(0, 0, 0, 0.52);
+FUTURE_STROKE_COLOR = '#d5ddda';
+MODEL_CHARACTER_COLOR = '#b7c1be';
+STROKE_ORDER_COLORS = {
+        'black': '#202020',
+        'red': '#9f2a2a',
+        'blue': '#2d5f8f',
+        'green': '#2f6f58'
+};
 
 # TODO: rename to character
 class character_info:
@@ -287,11 +296,14 @@ class Generator:
         self._create_stroke_svg(working_dir, radical, stroke_order, \
                             len(stroke_order));
 
-    def _create_stroke_svg(self, working_dir, filename, stroke_order, stroke_number, stroke_color="black"):
+    def _create_stroke_svg(self, working_dir, filename, stroke_order, \
+            stroke_number, stroke_color="black", \
+            remaining_stroke_color=FUTURE_STROKE_COLOR):
         output = '<svg viewBox="0 0 128 128">' \
                 '<g transform="scale(0.125, -0.125) translate(0, -900)">'
         for j in range(stroke_number, len(stroke_order)):
-            output += '\n<path fill=\"gray\" d=\"' + stroke_order[j] + '\"></path>';
+            output += '\n<path fill=\"' + remaining_stroke_color + \
+                    '\" d=\"' + stroke_order[j] + '\"></path>';
         for j in range(0, stroke_number):
             output += '\n<path fill=\"' + stroke_color + '\" d=\"' + stroke_order[j] + '\"></path>';
         output += '</g>\n</svg>';
@@ -305,7 +317,7 @@ class Generator:
             self._create_stroke_svg(working_dir, character + str(i), stroke_order, i, stroke_order_color);
 
     def _convert_svg_to_png(self, svg_path, png_path):
-        quality = 100;
+        quality = 180;
         with open(svg_path, 'r') as f:
             svg_data = '\n'.join(f.readlines());
         svg2png(bytestring=svg_data, write_to=png_path, \
@@ -753,6 +765,49 @@ class Generator:
             spanning_translations[word] = tr;
         return spanning_translations;
 
+    def _worksheet_stroke_color(self, stroke_order_color):
+        color = STROKE_ORDER_COLORS.get(stroke_order_color);
+        if color == None:
+            raise GenException('Invalid stroke order color ' + stroke_order_color);
+        return color;
+
+    def _prepare_worksheet_assets(self, makemeahanzi_path, working_dir, info, \
+            guide, stroke_order_color):
+        try:
+            self._create_character_svg(working_dir, info);
+            self._create_radical_svg(makemeahanzi_path, working_dir, info);
+
+            step_numbers = select_stroke_steps(len(info.stroke_order));
+            for step_number in step_numbers:
+                self._create_stroke_svg(working_dir, \
+                        info.character + str(step_number), info.stroke_order, \
+                        step_number, stroke_order_color);
+
+            self._create_stroke_svg(working_dir, info.character + '0', \
+                    info.stroke_order, 0, stroke_order_color, \
+                    MODEL_CHARACTER_COLOR);
+
+            self._convert_svgs_to_pngs(working_dir);
+            guide_path = os.path.join(working_dir, info.character + '0.png');
+
+            return {
+                    'character': os.path.join(working_dir, \
+                            info.character + '.png'),
+                    'radical': os.path.join(working_dir, info.radical + '.png'),
+                    'guide': guide_path,
+                    'stroke_count': len(info.stroke_order),
+                    'steps': [(step_number, os.path.join(working_dir, \
+                            info.character + str(step_number) + '.png')) \
+                            for step_number in step_numbers]
+            };
+        except Exception:
+            self._cleanup_worksheet_assets(working_dir);
+            raise;
+
+    def _cleanup_worksheet_assets(self, working_dir):
+        self.delete_files(working_dir, '.*\.svg');
+        self.delete_files(working_dir, '.*\.png');
+
     def generate_sheet(self, makemeahanzi_path, working_dir, title, guide, stroke_order_color):
         if len(title) > MAX_TITLE_LENGTH:
             raise GenException('Title length exceeded (' + str(len(title)) + \
@@ -767,44 +822,21 @@ class Generator:
         words = self._filter_out_words_with_empty_definition(words);
 
         c = canvas.Canvas(os.path.join(working_dir, SHEET_FILE), PAGE_SIZE);
-
-        words_with_spanning_translation = self._get_spanning_translations( \
-                                            character_infos, words);
-
-        self._draw_header(c, title, HEADER_FONT_SIZE, \
-                PAGE_SIZE[1]-HEADER_PADDING);
-        for i in range(len(character_infos)):
-            i_mod = i % CHARACTERS_PER_PAGE;
-            page_number = int(i / CHARACTERS_PER_PAGE + 1);
-            if i != 0 and i_mod == 0:
-                self._draw_footer(c, FOOTER_FONT_SIZE, y-CHARACTER_ROW_HEIGHT - \
-                        GRID_OFFSET/2);
-                self._draw_page_number(c, i / CHARACTERS_PER_PAGE, PAGE_NUMBER_FONT_SIZE);
-                self._draw_words(c, character_infos, words, page_number-1, \
-                            words_with_spanning_translation);
-                c.showPage();
-                self._draw_header(c, title, HEADER_FONT_SIZE, \
-                        PAGE_SIZE[1]-HEADER_PADDING);
-            info = character_infos[i];
-            self._create_character_svg(working_dir, info);
-            self._create_radical_svg(makemeahanzi_path, working_dir, info);
-            self._create_stroke_order_svgs(working_dir, info, stroke_order_color);
-            self._convert_svgs_to_pngs(working_dir);
-            y = FIRST_CHARACTER_ROW_Y-i_mod*CHARACTER_ROW_HEIGHT;
-            self._draw_character_row(working_dir, c, info, y, guide);
-            self.delete_files(working_dir, '.*\.svg');
-            self.delete_files(working_dir, '.*\.png');
-        
-        y = PAGE_SIZE[1]-HEADER_PADDING-GRID_OFFSET/2 - \
-            (CHARACTERS_PER_PAGE-1)*CHARACTER_ROW_HEIGHT;
-        # TODO: extract
-        self._draw_footer(c, FOOTER_FONT_SIZE, y-CHARACTER_ROW_HEIGHT - \
-                        GRID_OFFSET/2);
-        self._draw_page_number(c, page_number, PAGE_NUMBER_FONT_SIZE);
-        self._draw_words(c, character_infos, words, page_number, \
-                words_with_spanning_translation);
-        c.setTitle(title);
-        c.showPage();
+        stroke_order_color = self._worksheet_stroke_color(stroke_order_color);
+        renderer = WorksheetRenderer(
+                c,
+                FONT_NAME,
+                guide.name.lower(),
+                lambda info: self._prepare_worksheet_assets(
+                        makemeahanzi_path,
+                        working_dir,
+                        info,
+                        guide,
+                        stroke_order_color),
+                lambda: self._cleanup_worksheet_assets(working_dir),
+                PROGRAM_FULLNAME,
+                PROGRAM_WEBSITE);
+        renderer.render(title, character_infos, words);
         c.save();
 
     def get_guide(self, guide_str):

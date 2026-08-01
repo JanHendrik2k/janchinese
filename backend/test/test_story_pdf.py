@@ -1,7 +1,11 @@
+import re
 import unittest
-from unittest.mock import Mock
+from unittest.mock import MagicMock, Mock
 
-from story_pdf import FOOTER_LEFT_TEXT, FOOTER_RIGHT_TEXT, generate_story_pdf, _draw_footer, _register_font
+from story_pdf import CONTENT_TOP, FOOTER_LEFT_TEXT, FOOTER_RIGHT_TEXT, \
+        FOOTER_Y, StoryRenderer, generate_story_pdf, _draw_footer, \
+        _register_font
+from worksheet_pdf import PAGE_MARGIN
 
 
 class TestStoryPdf(unittest.TestCase):
@@ -31,9 +35,43 @@ class TestStoryPdf(unittest.TestCase):
 
         _draw_footer(pdf)
 
-        pdf.drawString.assert_any_call(54, 26, FOOTER_LEFT_TEXT)
+        pdf.drawString.assert_any_call(PAGE_MARGIN, FOOTER_Y, FOOTER_LEFT_TEXT)
         self.assertEqual('Created with JanChinese', FOOTER_LEFT_TEXT)
         self.assertEqual('JanChinese.com', FOOTER_RIGHT_TEXT)
+
+    def test_long_story_is_paginated(self):
+        pdf = generate_story_pdf('Reading Stories', [{
+            'title': 'A long reading',
+            'segments': [{
+                'text': '今天我們一起學中文。' * 180,
+                'bold': False
+            }],
+            'used_vocab': ['今天'],
+            'pinyin': '',
+            'translation': '',
+            'glossary': []
+        }])
+
+        page_markers = re.findall(rb'/Type\s*/Page(?!s)', pdf.getvalue())
+        self.assertGreater(len(page_markers), 1)
+
+    def test_story_divider_is_omitted_at_top_of_page(self):
+        pdf = MagicMock()
+        renderer = StoryRenderer(pdf, 'Reading Stories', [{}], 1)
+        renderer.y = CONTENT_TOP
+
+        renderer._draw_story_divider()
+
+        pdf.line.assert_not_called()
+
+    def test_story_divider_is_drawn_between_stories(self):
+        pdf = MagicMock()
+        renderer = StoryRenderer(pdf, 'Reading Stories', [{}], 1)
+        renderer.y = CONTENT_TOP - 120
+
+        renderer._draw_story_divider()
+
+        pdf.line.assert_called_once()
 
 
 if __name__ == '__main__':

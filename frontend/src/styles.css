@@ -925,6 +925,14 @@ select:focus {
   margin-bottom: 14px;
 }
 
+.section-hint {
+  max-width: 680px;
+  margin: 6px 0 0;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.45;
+}
+
 .editor-grid {
   display: grid;
   grid-template-columns: minmax(0, 1.15fr) minmax(320px, 0.85fr);
@@ -1051,6 +1059,175 @@ select:focus {
   text-align: center;
 }
 
+.support-dialog {
+  width: min(520px, calc(100% - 28px));
+  max-width: none;
+  padding: 0;
+  border: 0;
+  border-radius: 12px;
+  color: var(--ink);
+  background: transparent;
+  box-shadow: 0 28px 90px rgba(26, 24, 21, 0.28);
+}
+
+.support-dialog::backdrop {
+  background: rgba(23, 23, 23, 0.42);
+  backdrop-filter: blur(3px);
+}
+
+.support-dialog-card {
+  position: relative;
+  overflow: hidden;
+  padding: 30px;
+  border: 1px solid rgba(143, 39, 39, 0.18);
+  border-radius: 12px;
+  background:
+    linear-gradient(90deg, rgba(143, 39, 39, 0.028) 1px, transparent 1px),
+    linear-gradient(180deg, rgba(143, 39, 39, 0.022) 1px, transparent 1px),
+    #fff;
+  background-size: 32px 32px;
+}
+
+.support-dialog-card::before {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 4px;
+  background: var(--accent);
+  content: "";
+}
+
+.support-dialog-close {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+  display: grid;
+  width: 36px;
+  height: 36px;
+  place-items: center;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  color: var(--muted);
+  background: rgba(255, 255, 255, 0.76);
+  transition: border-color 120ms ease, color 120ms ease, background 120ms ease;
+}
+
+.support-dialog-close:hover {
+  border-color: var(--line);
+  color: var(--ink);
+  background: #fff;
+}
+
+.support-dialog-heading {
+  display: grid;
+  grid-template-columns: 66px minmax(0, 1fr);
+  align-items: center;
+  gap: 18px;
+  padding-right: 28px;
+}
+
+.support-dialog-seal {
+  display: grid;
+  width: 66px;
+  height: 66px;
+  place-items: center;
+  border-radius: 10px;
+  color: #fff;
+  background: var(--accent);
+  box-shadow: inset 0 0 0 3px var(--accent), inset 0 0 0 4px rgba(255, 255, 255, 0.72);
+  font-family: "Songti SC", "Noto Serif CJK SC", serif;
+  font-size: 33px;
+  font-weight: 700;
+}
+
+.support-dialog-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 9px;
+  color: var(--success);
+  font-size: 12px;
+  font-weight: 760;
+}
+
+.support-dialog-heading .eyebrow {
+  margin-bottom: 4px;
+}
+
+.support-dialog-heading h2 {
+  margin: 0;
+  font-size: 27px;
+  line-height: 1.12;
+}
+
+.support-dialog-copy {
+  margin: 22px 0 0;
+  color: var(--muted);
+  font-size: 15px;
+  line-height: 1.65;
+}
+
+.support-dialog-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 24px;
+}
+
+.support-dialog-donate,
+.support-dialog-later {
+  display: inline-flex;
+  min-height: 44px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 8px;
+  font-weight: 720;
+  text-decoration: none;
+}
+
+.support-dialog-donate {
+  gap: 9px;
+  padding: 0 15px;
+  border: 1px solid var(--accent);
+  color: #fff;
+  background: var(--accent);
+  transition: transform 120ms ease, background 120ms ease;
+}
+
+.support-dialog-donate:hover {
+  background: var(--accent-strong);
+  transform: translateY(-1px);
+}
+
+.support-dialog-donate svg:last-child {
+  margin-left: 2px;
+  opacity: 0.72;
+}
+
+.support-dialog-later {
+  padding: 0 14px;
+  border: 1px solid transparent;
+  color: var(--muted);
+  background: transparent;
+}
+
+.support-dialog-later:hover {
+  color: var(--ink);
+  background: var(--surface-soft);
+}
+
+.support-dialog-thanks {
+  margin: 18px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.support-dialog :focus-visible {
+  outline: 3px solid rgba(143, 39, 39, 0.22);
+  outline-offset: 3px;
+}
+
 .spin {
   animation: spin 900ms linear infinite;
 }
@@ -1147,5 +1324,40 @@ select:focus {
   .story-glossary div {
     grid-template-columns: 1fr;
     gap: 2px;
+  }
+
+  .support-dialog-card {
+    padding: 24px 20px 22px;
+  }
+
+  .support-dialog-heading {
+    grid-template-columns: 54px minmax(0, 1fr);
+    gap: 14px;
+    padding-right: 24px;
+  }
+
+  .support-dialog-seal {
+    width: 54px;
+    height: 54px;
+    font-size: 28px;
+  }
+
+  .support-dialog-heading h2 {
+    font-size: 23px;
+  }
+
+  .support-dialog-donate,
+  .support-dialog-later {
+    width: 100%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .support-dialog-donate {
+    transition: none;
+  }
+
+  .support-dialog-donate:hover {
+    transform: none;
   }
 }
