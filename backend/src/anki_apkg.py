@@ -13,7 +13,9 @@ import zipfile
 from dataclasses import dataclass
 
 from exceptions import GenException
+from pinyin import convert_numbered_pinyin
 from pleco import is_hanzi
+from translator import Translator
 
 
 FIELD_SEPARATOR = '\x1f'
@@ -32,15 +34,6 @@ BASE91_TABLE = [
     '%', '&', '(', ')', '*', '+', ',', '-', '.', '/', ':', ';', '<',
     '=', '>', '?', '@', '[', ']', '^', '_', '`', '{', '|', '}', '~'
 ]
-
-PINYIN_MARKS = {
-    'a': ['ā', 'á', 'ǎ', 'à', 'a'],
-    'e': ['ē', 'é', 'ě', 'è', 'e'],
-    'i': ['ī', 'í', 'ǐ', 'ì', 'i'],
-    'o': ['ō', 'ó', 'ǒ', 'ò', 'o'],
-    'u': ['ū', 'ú', 'ǔ', 'ù', 'u'],
-    'ü': ['ǖ', 'ǘ', 'ǚ', 'ǜ', 'ü'],
-}
 
 PINYIN_EXCEPTIONAL_CASES = {
     '∼',
@@ -147,15 +140,22 @@ class AnkiNote:
     pinyin: str
     definition: str
     examples: str
+    tts_hanzi: str = ''
 
 
-def generate_anki_apkg(pleco_export, deck_name=DECK_NAME):
-    notes = parse_pleco_anki_notes(pleco_export)
+def generate_anki_apkg(pleco_export, deck_name=DECK_NAME, cedict_path=None):
+    notes = parse_pleco_anki_notes(
+        pleco_export,
+        _simplify_hanzi_function(cedict_path)
+    )
     return generate_anki_apkg_from_notes(notes, deck_name)
 
 
-def generate_anki_apkg_from_details(details, deck_name=DECK_NAME):
-    notes = parse_detail_anki_notes(details)
+def generate_anki_apkg_from_details(details, deck_name=DECK_NAME, cedict_path=None):
+    notes = parse_detail_anki_notes(
+        details,
+        _simplify_hanzi_function(cedict_path)
+    )
     deck_title = _normalize_text(str(details.get('title') or '')) if isinstance(details, dict) else ''
     if deck_title != '':
         deck_name = deck_title
@@ -194,7 +194,7 @@ def generate_anki_apkg_from_notes(notes, deck_name=DECK_NAME):
             pass
 
 
-def parse_pleco_anki_notes(pleco_export):
+def parse_pleco_anki_notes(pleco_export, simplify_hanzi=None):
     if pleco_export == None or pleco_export.strip() == '':
         raise GenException('Pleco export is empty')
 
@@ -222,7 +222,8 @@ def parse_pleco_anki_notes(pleco_export):
             html.escape(headword),
             html.escape(pinyin),
             definition,
-            examples
+            examples,
+            html.escape(_tts_hanzi(headword, simplify_hanzi))
         ))
 
         if len(notes) > MAX_ANKI_NOTES:
@@ -237,7 +238,7 @@ def parse_pleco_anki_notes(pleco_export):
     return notes
 
 
-def parse_detail_anki_notes(details):
+def parse_detail_anki_notes(details, simplify_hanzi=None):
     if not isinstance(details, dict):
         raise GenException('Invalid Anki flashcard details')
 
@@ -261,11 +262,15 @@ def parse_detail_anki_notes(details):
         if not isinstance(definitions, list):
             definitions = [definitions]
         definition = _definition_from_parts(definitions)
+        word_pinyin = _normalize_text(str(word.get('pinyin') or ''))
+        if word_pinyin == '':
+            word_pinyin = _pinyin_for_term(term, character_lookup)
         notes.append(AnkiNote(
             html.escape(term),
-            html.escape(_pinyin_for_term(term, character_lookup)),
+            html.escape(convert_numbered_pinyin(word_pinyin)),
             definition,
-            ''
+            '',
+            html.escape(_tts_hanzi(term, simplify_hanzi))
         ))
         seen.add(term)
 
@@ -278,9 +283,10 @@ def parse_detail_anki_notes(details):
 
         notes.append(AnkiNote(
             html.escape(character),
-            html.escape(_normalize_text(str(info.get('pinyin') or ''))),
+            html.escape(convert_numbered_pinyin(_normalize_text(str(info.get('pinyin') or '')))),
             html.escape(_normalize_text(str(info.get('definition') or ''))),
-            ''
+            '',
+            html.escape(_tts_hanzi(character, simplify_hanzi))
         ))
         seen.add(character)
 
@@ -315,6 +321,19 @@ def _pinyin_for_term(term, character_lookup):
     return ' '.join(pinyins)
 
 
+def _simplify_hanzi_function(cedict_path):
+    if cedict_path == None:
+        return None
+    return Translator(cedict_path).to_simplified
+
+
+def _tts_hanzi(hanzi, simplify_hanzi):
+    if simplify_hanzi == None:
+        return hanzi
+    simplified = simplify_hanzi(hanzi)
+    return simplified if simplified != '' else hanzi
+
+
 def _definition_from_parts(parts):
     cleaned = []
     for part in parts:
@@ -322,41 +341,6 @@ def _definition_from_parts(parts):
         if value != '':
             cleaned.append(html.escape(value))
     return '<br>\n'.join(cleaned)
-
-
-def convert_numbered_pinyin(text):
-    if text == '':
-        return ''
-
-    def replace_match(match):
-        return _convert_pinyin_syllable(match.group(1), match.group(2))
-
-    converted = re.sub(r'([A-Za-züÜvV:]+)([1-5])', replace_match, text)
-    return _normalize_text(converted)
-
-
-def _convert_pinyin_syllable(syllable, tone):
-    letters = syllable.lower().replace('u:', 'ü').replace('v', 'ü')
-    vowels = [letter for letter in letters if letter in PINYIN_MARKS]
-    if len(vowels) == 0:
-        return letters
-
-    if 'a' in vowels:
-        tone_vowel = 'a'
-    elif 'o' in vowels:
-        tone_vowel = 'o'
-    elif 'e' in vowels:
-        tone_vowel = 'e'
-    else:
-        tone_vowel = vowels[-1]
-
-    try:
-        tone_index = int(tone) - 1
-        marked_vowel = PINYIN_MARKS[tone_vowel][tone_index]
-    except Exception:
-        return letters
-
-    return letters.replace(tone_vowel, marked_vowel, 1)
 
 
 def _write_collection(cursor, deck_name, timestamp):
@@ -394,7 +378,7 @@ def _write_notes(cursor, notes, timestamp, id_generator):
             note.examples,
             '',
             '',
-            '',
+            note.tts_hanzi or note.hanzi,
         ]
         cursor.execute(
             'INSERT INTO notes VALUES(?,?,?,?,?,?,?,?,?,?,?)',
@@ -533,7 +517,7 @@ def _model_json(timestamp):
             'name': 'Recognition',
             'ord': 0,
             'qfmt': '<br><div class="chinese">{{Hanzi}}</div>',
-            'afmt': '{{FrontSide}}<br><div class="pinyin">{{Pinyin}}</div><br><div class="definition">{{Definition}}</div><br><div class="example_sentence">{{Examples}}</div>',
+            'afmt': '{{FrontSide}}<br><div class="audio">{{tts zh_CN:Audio}}</div><br><div class="pinyin">{{Pinyin}}</div><br><div class="definition">{{Definition}}</div><br><div class="example_sentence">{{Examples}}</div>',
             'bqfmt': '',
             'bafmt': '',
             'did': None,
@@ -544,7 +528,7 @@ def _model_json(timestamp):
             'name': 'Recall',
             'ord': 1,
             'qfmt': '<br><div class="definition">{{Definition}}</div>',
-            'afmt': '{{FrontSide}}<br><div class="pinyin">{{Pinyin}}</div><br><div class="chinese">{{Hanzi}}</div><br><div class="example_sentence">{{Examples}}</div>',
+            'afmt': '{{FrontSide}}<br><div class="audio">{{tts zh_CN:Audio}}</div><br><div class="pinyin">{{Pinyin}}</div><br><div class="chinese">{{Hanzi}}</div><br><div class="example_sentence">{{Examples}}</div>',
             'bqfmt': '',
             'bafmt': '',
             'did': None,

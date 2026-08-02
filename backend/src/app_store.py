@@ -12,7 +12,9 @@ from threading import Lock
 
 
 WORKSHEET_ID_LENGTH = 24
+STORY_JOB_ID_LENGTH = 24
 DEFAULT_WORKSHEET_TTL_SECONDS = 24 * 60 * 60
+DEFAULT_STORY_JOB_TTL_SECONDS = 60 * 60
 
 
 @dataclass
@@ -20,6 +22,15 @@ class WorksheetRecord:
     id: str
     session_id: str
     path: str
+
+
+@dataclass
+class StoryJobRecord:
+    id: str
+    status: str
+    story_count: int
+    results: list
+    error: str
 
 
 class AppStore:
@@ -122,11 +133,165 @@ class AppStore:
                 (int(character_count), int(word_count), _now(), worksheet_id)
             )
 
+    def create_story_job(self, session_id, story_count):
+        job_id = secrets.token_urlsafe(STORY_JOB_ID_LENGTH)
+        now = _now()
+        results = [
+            {'story_index': index, 'status': 'queued'}
+            for index in range(1, int(story_count) + 1)
+        ]
+        with self._connect() as connection:
+            connection.execute(
+                '''
+                INSERT INTO story_jobs (
+                    id, session_id, status, story_count, results_json, error,
+                    created_at, updated_at, last_accessed_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ''',
+                (
+                    job_id,
+                    session_id,
+                    'queued',
+                    int(story_count),
+                    json.dumps(results, ensure_ascii=False),
+                    '',
+                    now,
+                    now,
+                    now
+                )
+            )
+        return job_id
+
+    def start_story_job(self, job_id):
+        self._update_story_job_status(job_id, 'running', '')
+
+    def record_story_job_result(self, job_id, story_index, story=None, error=None):
+        with self._connect() as connection:
+            connection.execute('BEGIN IMMEDIATE')
+            row = connection.execute(
+                'SELECT story_count, results_json FROM story_jobs WHERE id = ?',
+                (job_id,)
+            ).fetchone()
+            if row == None:
+                return
+
+            results = json.loads(row['results_json'])
+            slot_index = int(story_index) - 1
+            if slot_index < 0 or slot_index >= len(results):
+                return
+            if story != None:
+                results[slot_index] = {
+                    'story_index': int(story_index),
+                    'status': 'completed',
+                    'story': story
+                }
+            else:
+                results[slot_index] = {
+                    'story_index': int(story_index),
+                    'status': 'failed',
+                    'error': str(error or 'Story generation failed')
+                }
+
+            finished = all(
+                result.get('status') in ['completed', 'failed']
+                for result in results
+            )
+            failed = any(result.get('status') == 'failed' for result in results)
+            succeeded = any(result.get('status') == 'completed' for result in results)
+            if finished and failed:
+                status = 'partial' if succeeded else 'failed'
+            else:
+                status = 'completed' if finished else 'running'
+            now = _now()
+            connection.execute(
+                '''
+                UPDATE story_jobs
+                SET status = ?, results_json = ?, updated_at = ?
+                WHERE id = ?
+                ''',
+                (status, json.dumps(results, ensure_ascii=False), now, job_id)
+            )
+
+    def fail_story_job(self, job_id, error):
+        with self._connect() as connection:
+            connection.execute('BEGIN IMMEDIATE')
+            row = connection.execute(
+                'SELECT results_json FROM story_jobs WHERE id = ?',
+                (job_id,)
+            ).fetchone()
+            if row == None:
+                return
+            results = json.loads(row['results_json'])
+            for index, result in enumerate(results):
+                if result.get('status') not in ['completed', 'failed']:
+                    results[index] = {
+                        'story_index': index + 1,
+                        'status': 'failed',
+                        'error': str(error)
+                    }
+            now = _now()
+            connection.execute(
+                '''
+                UPDATE story_jobs
+                SET status = 'failed', results_json = ?, error = ?, updated_at = ?
+                WHERE id = ?
+                ''',
+                (json.dumps(results, ensure_ascii=False), str(error), now, job_id)
+            )
+
+    def get_story_job(self, job_id, session_id):
+        if not _valid_opaque_id(job_id):
+            return None
+        with self._connect() as connection:
+            row = connection.execute(
+                '''
+                SELECT id, status, story_count, results_json, error
+                FROM story_jobs
+                WHERE id = ? AND session_id = ?
+                ''',
+                (job_id, session_id)
+            ).fetchone()
+            if row == None:
+                return None
+            connection.execute(
+                'UPDATE story_jobs SET last_accessed_at = ? WHERE id = ?',
+                (_now(), job_id)
+            )
+        return StoryJobRecord(
+            row['id'],
+            row['status'],
+            int(row['story_count']),
+            json.loads(row['results_json']),
+            row['error']
+        )
+
+    def cleanup_old_story_jobs(self, max_age_seconds=DEFAULT_STORY_JOB_TTL_SECONDS):
+        cutoff = datetime.datetime.utcnow() - datetime.timedelta(seconds=max_age_seconds)
+        cutoff_text = cutoff.replace(microsecond=0).isoformat() + 'Z'
+        with self._connect() as connection:
+            connection.execute(
+                'DELETE FROM story_jobs WHERE last_accessed_at < ?',
+                (cutoff_text,)
+            )
+
+    def _update_story_job_status(self, job_id, status, error):
+        with self._connect() as connection:
+            connection.execute(
+                '''
+                UPDATE story_jobs
+                SET status = ?, error = ?, updated_at = ?
+                WHERE id = ?
+                ''',
+                (status, error, _now(), job_id)
+            )
+
     def track_event(self, event_type, session_id, request, status_code=200, metadata=None):
         metadata = metadata or {}
         safe_metadata = _safe_metadata(metadata)
         ip_hash = self.fingerprint(_client_ip(request))
-        user_agent_hash = self.fingerprint(request.headers.get('User-Agent', ''))
+        user_agent_hash = self.fingerprint(
+            request.headers.get('User-Agent', '') if request != None else ''
+        )
         route = request.path if request != None else ''
 
         with self._connect() as connection:
@@ -233,6 +398,24 @@ class AppStore:
 
                 CREATE INDEX IF NOT EXISTS idx_events_session_created_at
                     ON events(session_id, created_at);
+
+                CREATE TABLE IF NOT EXISTS story_jobs (
+                    id TEXT PRIMARY KEY,
+                    session_id TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    story_count INTEGER NOT NULL,
+                    results_json TEXT NOT NULL,
+                    error TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    last_accessed_at TEXT NOT NULL
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_story_jobs_session_id
+                    ON story_jobs(session_id);
+
+                CREATE INDEX IF NOT EXISTS idx_story_jobs_last_accessed_at
+                    ON story_jobs(last_accessed_at);
                 '''
             )
 
@@ -259,6 +442,10 @@ def load_or_create_secret(data_dir):
 
 
 def _valid_worksheet_id(value):
+    return _valid_opaque_id(value)
+
+
+def _valid_opaque_id(value):
     if value == None or len(value) < 24 or len(value) > 96:
         return False
     for character in value:

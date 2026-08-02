@@ -15,6 +15,7 @@ class TestPleco(unittest.TestCase):
         self.assertEqual(1, len(data.words))
         self.assertEqual(0, data.words[0].character_begin_index)
         self.assertEqual(1, data.words[0].character_end_index)
+        self.assertEqual('míng zi', data.words[0].pinyin)
         self.assertEqual(['noun name', 'given name'], data.words[0].definition)
         self.assertEqual('ming2', data.character_overrides[0].pinyin)
         self.assertEqual('', data.character_overrides[0].definition)
@@ -36,11 +37,13 @@ class TestPleco(unittest.TestCase):
         self.assertEqual('', data.character_overrides[1].definition)
         self.assertEqual('gou3', data.character_overrides[2].pinyin)
         self.assertEqual('dog', data.character_overrides[2].definition)
+        self.assertEqual('xiǎo gǒu', data.words[0].pinyin)
         self.assertEqual(['puppy', 'doggie'], data.words[0].definition)
 
     def test_parse_pleco_export_splits_separated_pinyin(self):
         data = parse_pleco_export('看电影\tkan4 dian4ying3\tsee a film\n')
 
+        self.assertEqual('kàn diàn yǐng', data.words[0].pinyin)
         self.assertEqual('kan4', data.character_overrides[0].pinyin)
         self.assertEqual('dian4', data.character_overrides[1].pinyin)
         self.assertEqual('ying3', data.character_overrides[2].pinyin)

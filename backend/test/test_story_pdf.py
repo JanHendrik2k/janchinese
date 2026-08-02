@@ -4,7 +4,8 @@ from unittest.mock import MagicMock, Mock
 
 from story_pdf import CONTENT_TOP, FOOTER_LEFT_TEXT, FOOTER_RIGHT_TEXT, \
         FOOTER_Y, StoryRenderer, generate_story_pdf, _draw_footer, \
-        _register_font
+        _compact_hanzi_whitespace, _compact_prose_whitespace, _register_font, \
+        _segments
 from worksheet_pdf import PAGE_MARGIN
 
 
@@ -72,6 +73,23 @@ class TestStoryPdf(unittest.TestCase):
         renderer._draw_story_divider()
 
         pdf.line.assert_called_once()
+
+    def test_model_paragraph_breaks_are_compacted_for_pdf_sections(self):
+        story = {
+            'segments': [{
+                'text': '第一句。\n\n第二句。',
+                'bold': False
+            }]
+        }
+
+        self.assertEqual('第一句。第二句。', _segments(story)[0]['text'])
+        self.assertEqual(
+            'First sentence. Second sentence.',
+            _compact_prose_whitespace('First sentence.\n\nSecond sentence.')
+        )
+        self.assertEqual('第一句。第二句。', _compact_hanzi_whitespace(
+            '第一句。\n\n第二句。'
+        ))
 
 
 if __name__ == '__main__':

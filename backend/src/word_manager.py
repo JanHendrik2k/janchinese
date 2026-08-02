@@ -4,10 +4,11 @@ from exceptions import GenException
 import json
 
 class Word:
-    def __init__(self, character_begin_index, character_end_index, definition):
+    def __init__(self, character_begin_index, character_end_index, definition, pinyin=''):
         self.character_begin_index = character_begin_index;
         self.character_end_index = character_end_index;
         self.definition = definition;
+        self.pinyin = pinyin;
 
     def toJSON(self):
         return json.dumps(self, default=lambda o: o.__dict__, sort_keys=True);
@@ -15,7 +16,8 @@ class Word:
     def fromJSON(json):
         return Word(json['character_begin_index'], \
                     json['character_end_index'], \
-                    json['definition']);
+                    json['definition'], \
+                    json.get('pinyin', ''));
 
 class WordManager:
     WORDS_FILE = 'word_infos.json';
@@ -91,11 +93,14 @@ class WordManager:
                 chinese_word = self.characters_and_words[begin_word_index:
                                                         end_word_index+1];
                 try:
-                    definition = self.translator.translate(chinese_word);
+                    entry = self.translator.lookup(chinese_word);
+                    definition = entry.definition;
+                    pinyin = entry.pinyin;
                 except GenException:
                     definition = list();
+                    pinyin = '';
                 words.append(Word(begin_character_index, end_character_index, \
-                                    definition));
+                                    definition, pinyin));
         return words;
 
     def get_characters(self):

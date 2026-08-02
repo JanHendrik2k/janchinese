@@ -567,6 +567,27 @@ select:focus {
   padding: 18px;
 }
 
+.story-panel-heading {
+  min-width: 0;
+}
+
+.story-ai-disclaimer {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 6px;
+  max-width: 680px;
+  margin: 8px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.story-ai-disclaimer svg {
+  flex: 0 0 auto;
+  margin-top: 1px;
+  color: var(--accent);
+}
+
 .story-options-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -735,6 +756,47 @@ select:focus {
   grid-column: 1 / -1;
 }
 
+.story-captcha-option {
+  grid-column: 1 / -1;
+  padding-top: 4px;
+}
+
+.turnstile-control {
+  width: min(100%, 520px);
+  min-height: 65px;
+}
+
+.turnstile-error {
+  display: block;
+  margin-top: 7px;
+  color: var(--error);
+  line-height: 1.4;
+}
+
+.captcha-loading {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 680;
+}
+
+.captcha-config-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  color: var(--error);
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.captcha-config-error .secondary-button {
+  min-height: 36px;
+}
+
 .story-vocabulary-strip {
   display: grid;
   gap: 8px;
@@ -827,6 +889,16 @@ select:focus {
   margin-top: 18px;
 }
 
+.story-generation-progress {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 14px 0 0;
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 700;
+}
+
 .story-card {
   padding: 16px;
   border: 1px solid var(--line);
@@ -862,6 +934,23 @@ select:focus {
   background: var(--accent-soft);
   font-size: 13px;
   font-weight: 720;
+}
+
+.story-omission-warning {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0 0 12px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  color: #7a4a00;
+  background: #fff4d6;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.story-omission-warning svg {
+  flex: 0 0 auto;
 }
 
 .story-text {
@@ -963,7 +1052,7 @@ select:focus {
 }
 
 .word-row {
-  grid-template-columns: 92px minmax(0, 1fr);
+  grid-template-columns: 92px minmax(120px, 0.55fr) minmax(0, 1fr);
   align-items: start;
 }
 

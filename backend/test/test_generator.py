@@ -115,6 +115,7 @@ class TestGen(unittest.TestCase):
                 word_infos = [json.loads(line) for line in f.readlines()];
             self.assertEqual(0, word_infos[0]['character_begin_index']);
             self.assertEqual(1, word_infos[0]['character_end_index']);
+            self.assertEqual('nǐ hǎo', word_infos[0]['pinyin']);
             self.assertEqual(['hello', 'hi'], word_infos[0]['definition']);
 
     def test_spanning_translation_ignores_overlong_definition(self):

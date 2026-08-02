@@ -1,9 +1,14 @@
 .env
+.env.*
+!.env.example
 makemeahanzi
 cedict
 tagmanager
 __pycache__
 .pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
 .venv/
 .DS_Store
 *.tsbuildinfo
@@ -12,7 +17,6 @@ frontend/dist/
 frontend/.vite/
 examples/
 pleco/
-backend/.coverage
 backend/data/
 backend/count.txt
 backend/errors.log

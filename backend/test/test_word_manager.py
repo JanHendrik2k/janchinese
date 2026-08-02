@@ -53,7 +53,10 @@ class TestWordManager(unittest.TestCase):
 
     def test_get_words_two_sunny_words(self):
         manager = WordManager('（你好)我叫(保羅）', self.CEDICT_PATH);
-        expected_words = [Word(0,1,['hello']), Word(4,5,['Paul'])];
+        expected_words = [
+            Word(0, 1, ['hello'], 'nǐ hǎo'),
+            Word(4, 5, ['Paul'], 'bǎo luó')
+        ];
         words = manager.get_words();
         self.assertEqual(2, len(words));
         for i, word in enumerate(words):
@@ -64,12 +67,24 @@ class TestWordManager(unittest.TestCase):
         words = manager.get_words();
         self.assertEqual(1, len(words));
         self.assertEqual(0, len(words[0].definition));
+        self.assertEqual('', words[0].pinyin);
+
+    def test_get_words_uses_contextual_word_pronunciation(self):
+        manager = WordManager('(音乐)(快樂)(长大)(長城)', self.CEDICT_PATH)
+
+        words = manager.get_words()
+
+        self.assertEqual(
+            ['yīn yuè', 'kuài lè', 'zhǎng dà', 'cháng chéng'],
+            [word.pinyin for word in words]
+        )
 
     def __assert_words_similar(self, expected_word, actual_word):
         self.assertEqual(expected_word.character_begin_index, \
                         actual_word.character_begin_index);
         self.assertEqual(expected_word.character_end_index, \
                         actual_word.character_end_index);
+        self.assertEqual(expected_word.pinyin, actual_word.pinyin)
         for translation in actual_word.definition:
             if expected_word.definition[0] in translation:
                 return;

@@ -154,12 +154,28 @@ class StoryRenderer:
         self._draw_styled_section("STORY", story_lines, STORY_FONT_SIZE,
                 STORY_LINE_HEIGHT)
 
+        missing_vocab = story.get("missing_vocab")
+        if isinstance(missing_vocab, list) and len(missing_vocab) > 0:
+            self.y -= 2
+            self._draw_plain_section("OMITTED", ", ".join(
+                    _text(term, "") for term in missing_vocab if _text(term, "") != ""
+            ), WARM_ACCENT)
+
+        quality_warnings = story.get("quality_warnings")
+        if isinstance(quality_warnings, list) and len(quality_warnings) > 0:
+            self.y -= 2
+            self._draw_plain_section("QUALITY NOTE", " ".join(
+                    _text(warning, "") for warning in quality_warnings
+                    if _text(warning, "") != ""
+            ), WARM_ACCENT)
+
         pinyin = _text(story.get("pinyin"), "").strip()
         if pinyin != "":
             self.y -= 3
             self._draw_plain_section("PINYIN", pinyin, ACCENT)
 
-        translation = _text(story.get("translation"), "").strip()
+        translation = _compact_prose_whitespace(
+                _text(story.get("translation"), ""))
         if translation != "":
             self.y -= 2
             self._draw_plain_section("TRANSLATION", translation, BODY)
@@ -337,10 +353,19 @@ def _segments(story):
         if not isinstance(segment, dict):
             continue
         clean.append({
-            "text": _text(segment.get("text"), ""),
+            "text": _compact_hanzi_whitespace(
+                    _text(segment.get("text"), "")),
             "bold": bool(segment.get("bold")),
         })
     return clean
+
+
+def _compact_hanzi_whitespace(text):
+    return re.sub(r'\s*[\r\n]+\s*', '', str(text or '')).strip()
+
+
+def _compact_prose_whitespace(text):
+    return re.sub(r'\s+', ' ', str(text or '')).strip()
 
 
 def _styled_character_lines(segments, max_width, font_size):

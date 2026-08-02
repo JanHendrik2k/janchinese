@@ -1,4 +1,4 @@
-import type { CharacterInfo, CountResponse, InfosResponse, ReadingStory, SheetResponse, StoryLength, StoryLevel, UsageStatsResponse, WordInfo } from "./types";
+import type { CharacterInfo, CountResponse, InfosResponse, ReadingStory, ReadingStoryJob, SheetResponse, StoryCaptchaConfig, StoryLength, StoryLevel, UsageStatsResponse, WordInfo } from "./types";
 
 const DEFAULT_API_URL = "http://127.0.0.1:5002";
 const GENERATOR_UNAVAILABLE_MSG = "Generator is unavailable. Please try again later.";
@@ -178,11 +178,20 @@ export async function generateStoryPdf(title: string, stories: ReadingStory[]) {
 interface GenerateReadingStoriesPayload {
   characters: CharacterInfo[];
   words: WordInfo[];
+  vocabularyTerms: string[];
   storyLengths: StoryLength[];
   level: StoryLevel;
   includePinyin: boolean;
   includeGlossary: boolean;
   includeTranslation: boolean;
+  captchaToken: string;
+}
+
+export async function retrieveStoryCaptchaConfig() {
+  const response = await fetch(`${API_URL}/story_captcha_config`, {
+    credentials: CREDENTIALS
+  });
+  return readJson<StoryCaptchaConfig>(response);
 }
 
 export async function generateReadingStories(payload: GenerateReadingStoriesPayload) {
@@ -193,7 +202,14 @@ export async function generateReadingStories(payload: GenerateReadingStoriesPayl
     body: JSON.stringify(payload)
   });
 
-  return readJson<{ stories: ReadingStory[] }>(response);
+  return readJson<{ jobId: string; status: "queued"; storyCount: number }>(response);
+}
+
+export async function retrieveReadingStoryJob(jobId: string) {
+  const response = await fetch(`${API_URL}/reading_story_jobs/${encodeURIComponent(jobId)}`, {
+    credentials: CREDENTIALS
+  });
+  return readJson<ReadingStoryJob>(response);
 }
 
 export async function trackClientEvent(event: string, metadata?: Record<string, string | number | boolean>) {

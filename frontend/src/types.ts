@@ -10,7 +10,10 @@ export interface CharacterInfo {
 
 export interface WordInfo {
   characters: string;
+  pinyin: string;
   definition: string[];
+  character_begin_index?: number;
+  character_end_index?: number;
 }
 
 export interface InfosResponse {
@@ -36,6 +39,12 @@ export interface UsageStatsResponse {
   pleco_imports: number;
 }
 
+export interface StoryCaptchaConfig {
+  provider: "turnstile";
+  siteKey: string;
+  action: string;
+}
+
 export type StoryLength = "short" | "medium" | "long";
 
 export type StoryLevel = "uploaded" | "easy_extra";
@@ -53,10 +62,29 @@ export interface ReadingStoryGlossaryItem {
 }
 
 export interface ReadingStory {
+  story_index?: number;
   title: string;
   segments: ReadingStorySegment[];
   used_vocab: string[];
+  missing_vocab?: string[];
+  quality_warnings?: string[];
   pinyin?: string;
   translation?: string;
   glossary?: ReadingStoryGlossaryItem[];
+}
+
+export interface ReadingStoryFailure {
+  story_index: number;
+  error: string;
+}
+
+export interface ReadingStoryJob {
+  jobId: string;
+  status: "queued" | "running" | "completed" | "partial" | "failed";
+  storyCount: number;
+  completedCount: number;
+  stories: ReadingStory[];
+  failures: ReadingStoryFailure[];
+  pendingStoryIndexes: number[];
+  error?: string | null;
 }

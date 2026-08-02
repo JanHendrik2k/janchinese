@@ -15,22 +15,29 @@ import {
   type ChangeEvent,
   type FormEvent,
   type KeyboardEvent,
+  useCallback,
   useEffect,
   useMemo,
   useRef,
   useState
 } from "react";
-import { API_URL, generateAnkiApkg, generateInfos, generatePlecoInfos, generateReadingStories, generateSheet, generateStoryPdf, retrieveCount, retrieveSheet, trackClientEvent } from "./api";
+import { API_URL, generateAnkiApkg, generateInfos, generatePlecoInfos, generateReadingStories, generateSheet, generateStoryPdf, retrieveCount, retrieveReadingStoryJob, retrieveSheet, retrieveStoryCaptchaConfig, trackClientEvent } from "./api";
 import SupportDialog from "./SupportDialog";
-import type { CharacterInfo, Guide, ReadingStory, StoryLength, StoryLevel, StrokeOrderColor, WordInfo } from "./types";
+import TurnstileWidget, { type TurnstileWidgetHandle } from "./TurnstileWidget";
+import type { CharacterInfo, Guide, ReadingStory, ReadingStoryFailure, StoryCaptchaConfig, StoryLength, StoryLevel, StrokeOrderColor, WordInfo } from "./types";
 
-const DEFAULT_CHARACTERS = "馬( 不錯)我（你好）阿了子（打算）";
+const DEFAULT_CHARACTERS = "(你好)我(喜歡)學(中文)";
 const MAX_INPUT_CHARACTERS = 100;
 const MAX_STORY_VOCAB_CHARACTERS = 100;
-const SHORT_STORY_VOCAB_CHARACTERS = 10;
-const MEDIUM_STORY_VOCAB_CHARACTERS = 20;
-const LONG_STORY_VOCAB_CHARACTERS = 50;
-const MAX_READING_STORIES = 4;
+const MAX_STORY_VOCAB_TERMS = 55;
+const SHORT_STORY_VOCAB_CHARACTERS = 8;
+const MEDIUM_STORY_VOCAB_CHARACTERS = 14;
+const LONG_STORY_VOCAB_CHARACTERS = 20;
+const SHORT_STORY_VOCAB_TERMS = 5;
+const MEDIUM_STORY_VOCAB_TERMS = 8;
+const LONG_STORY_VOCAB_TERMS = 11;
+const MAX_READING_STORIES = 5;
+const STORY_JOB_POLL_TIMEOUT_MS = 10 * 60 * 1000;
 type StoryPlan = Record<StoryLength, number>;
 type StoryTermCandidate = { term: string; sourceCharacters: number };
 
@@ -76,18 +83,26 @@ function App() {
   const [isStoryPanelOpen, setIsStoryPanelOpen] = useState(false);
   const [isGeneratingStories, setIsGeneratingStories] = useState(false);
   const [isDownloadingStories, setIsDownloadingStories] = useState(false);
+  const [storyCaptchaConfig, setStoryCaptchaConfig] = useState<StoryCaptchaConfig | null>(null);
+  const [isLoadingStoryCaptcha, setIsLoadingStoryCaptcha] = useState(false);
+  const [storyCaptchaError, setStoryCaptchaError] = useState<string | null>(null);
+  const [storyCaptchaToken, setStoryCaptchaToken] = useState<string | null>(null);
   const [storyPlan, setStoryPlan] = useState<StoryPlan>({ short: 1, medium: 0, long: 0 });
+  const [storyVocabularySeed, setStoryVocabularySeed] = useState(0);
   const [storyLevel, setStoryLevel] = useState<StoryLevel>("uploaded");
   const [includePinyin, setIncludePinyin] = useState(true);
   const [includeGlossary, setIncludeGlossary] = useState(true);
   const [includeTranslation, setIncludeTranslation] = useState(false);
   const [readingStories, setReadingStories] = useState<ReadingStory[]>([]);
+  const [storyFailures, setStoryFailures] = useState<ReadingStoryFailure[]>([]);
+  const [storyGenerationProgress, setStoryGenerationProgress] = useState({ completed: 0, total: 0 });
   const [hasCompletedExport, setHasCompletedExport] = useState(false);
   const [generatedCount, setGeneratedCount] = useState("...");
   const [generationScrollRequest, setGenerationScrollRequest] = useState(0);
   const [isSupportDialogOpen, setIsSupportDialogOpen] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const generationActionsRef = useRef<HTMLDivElement>(null);
+  const turnstileWidgetRef = useRef<TurnstileWidgetHandle>(null);
 
   const inputVocabularyCharacters = useMemo(() => countInputVocabularyCharacters(charactersInput), [charactersInput]);
   const isInputOverLimit = inputVocabularyCharacters > MAX_INPUT_CHARACTERS;
@@ -96,8 +111,20 @@ function App() {
   const storyTermsKey = useMemo(() => storyTerms.map((term) => `${term.term}:${term.sourceCharacters}`).join("\u0001"), [storyTerms]);
   const storyCount = useMemo(() => countStoryPlan(storyPlan), [storyPlan]);
   const storyVocabBudget = useMemo(() => getStoryPlanVocabBudget(storyPlan), [storyPlan]);
-  const availableStoryTerms = useMemo(() => getLimitedStoryTerms(storyTerms), [storyTerms]);
-  const storyTermsForRun = useMemo(() => getLimitedStoryTerms(storyTerms, storyVocabBudget), [storyTerms, storyVocabBudget]);
+  const storyVocabTermBudget = useMemo(() => getStoryPlanVocabTermBudget(storyPlan), [storyPlan]);
+  const totalStoryVocabCharacters = useMemo(() => countTermCharacters(storyTerms), [storyTerms]);
+  const shuffledStoryTerms = useMemo(
+    () => shuffleStoryTerms(storyTerms, storyVocabularySeed),
+    [storyTerms, storyVocabularySeed]
+  );
+  const availableStoryTerms = useMemo(
+    () => getLimitedStoryTerms(shuffledStoryTerms, MAX_STORY_VOCAB_CHARACTERS, MAX_STORY_VOCAB_TERMS),
+    [shuffledStoryTerms]
+  );
+  const storyTermsForRun = useMemo(
+    () => getLimitedStoryTerms(shuffledStoryTerms, storyVocabBudget, storyVocabTermBudget),
+    [shuffledStoryTerms, storyVocabBudget, storyVocabTermBudget]
+  );
   const storyVocabCharacters = useMemo(() => countTermCharacters(storyTermsForRun), [storyTermsForRun]);
   const availableStoryVocabCharacters = useMemo(() => countTermCharacters(availableStoryTerms), [availableStoryTerms]);
   const storyTermsPreview = useMemo(() => storyTermsForRun.slice(0, 14), [storyTermsForRun]);
@@ -116,6 +143,7 @@ function App() {
 
   useEffect(() => {
     setStoryPlan(getDefaultStoryPlan(storyTerms));
+    setStoryVocabularySeed(createRandomSeed());
   }, [storyTermsKey]);
 
   useEffect(() => {
@@ -137,6 +165,8 @@ function App() {
     setSheetError(null);
     setAnkiError(null);
     setReadingStories([]);
+    setStoryFailures([]);
+    setStoryGenerationProgress({ completed: 0, total: 0 });
     setStoryError(null);
   }
 
@@ -149,6 +179,8 @@ function App() {
     setSheetError(null);
     setAnkiError(null);
     setReadingStories([]);
+    setStoryFailures([]);
+    setStoryGenerationProgress({ completed: 0, total: 0 });
     setStoryError(null);
   }
 
@@ -290,37 +322,88 @@ function App() {
 
   function handleCreateReadingStory() {
     setStoryError(null);
+    setStoryVocabularySeed(createRandomSeed());
     setIsStoryPanelOpen(true);
+    if (storyCaptchaConfig === null && !isLoadingStoryCaptcha) {
+      loadStoryCaptchaConfig();
+    }
     trackClientEvent("story_panel_opened", {
       characters: characterInfos.length,
       words: wordInfos.length
     });
   }
 
+  async function loadStoryCaptchaConfig() {
+    setStoryCaptchaError(null);
+    setIsLoadingStoryCaptcha(true);
+    try {
+      setStoryCaptchaConfig(await retrieveStoryCaptchaConfig());
+    } catch (caught) {
+      setStoryCaptchaConfig(null);
+      setStoryCaptchaError(getErrorMessage(caught));
+    } finally {
+      setIsLoadingStoryCaptcha(false);
+    }
+  }
+
+  const handleStoryCaptchaTokenChange = useCallback((token: string | null) => {
+    setStoryCaptchaToken(token);
+  }, []);
+
   async function handleGenerateStories() {
     if (!hasInfos) {
       setStoryError("Generate vocabulary information before creating a reading story.");
       return;
     }
+    if (!storyCaptchaToken) {
+      setStoryError("Complete the human verification before generating a reading story.");
+      return;
+    }
 
     setStoryError(null);
+    setReadingStories([]);
+    setStoryFailures([]);
+    setStoryGenerationProgress({ completed: 0, total: storyCount });
     setIsGeneratingStories(true);
 
     try {
-      const response = await generateReadingStories({
+      const queued = await generateReadingStories({
         characters: characterInfos,
         words: wordInfos,
+        vocabularyTerms: storyTermsForRun.map((term) => term.term),
         storyLengths: expandStoryPlan(storyPlan),
         level: storyLevel,
         includePinyin,
         includeGlossary,
-        includeTranslation
+        includeTranslation,
+        captchaToken: storyCaptchaToken
       });
-      setReadingStories(response.stories);
+      setStoryGenerationProgress({ completed: 0, total: queued.storyCount });
+      const pollingStartedAt = Date.now();
+
+      while (true) {
+        const job = await retrieveReadingStoryJob(queued.jobId);
+        setReadingStories(job.stories);
+        setStoryFailures(job.failures);
+        setStoryGenerationProgress({ completed: job.completedCount, total: job.storyCount });
+
+        if (["completed", "partial", "failed"].includes(job.status)) {
+          if (job.status === "failed" && job.stories.length === 0) {
+            setStoryError(job.error || job.failures[0]?.error || "The AI could not generate any stories.");
+          }
+          break;
+        }
+        if (Date.now() - pollingStartedAt >= STORY_JOB_POLL_TIMEOUT_MS) {
+          throw new Error("Story generation is still taking too long. Completed stories remain available below.");
+        }
+        await wait(1000);
+      }
     } catch (caught) {
       setStoryError(getErrorMessage(caught));
     } finally {
       setIsGeneratingStories(false);
+      setStoryCaptchaToken(null);
+      turnstileWidgetRef.current?.reset();
     }
   }
 
@@ -354,6 +437,13 @@ function App() {
   function updateWordDefinitions(index: number, definitions: string[]) {
     setWordInfos((current) =>
       current.map((word, currentIndex) => (currentIndex === index ? { ...word, definition: definitions } : word))
+    );
+    markSheetDirty();
+  }
+
+  function updateWordPinyin(index: number, pinyin: string) {
+    setWordInfos((current) =>
+      current.map((word, currentIndex) => (currentIndex === index ? { ...word, pinyin } : word))
     );
     markSheetDirty();
   }
@@ -445,7 +535,7 @@ function App() {
                 resetGeneratedData();
                 setError(null);
               }}
-              placeholder="你好（不錯）"
+              placeholder="(你好)我(喜歡)"
               rows={4}
             />
             <small>
@@ -596,9 +686,15 @@ function App() {
         <section className="story-section">
           <div className="panel story-panel">
             <div className="panel-header compact">
-              <div>
+              <div className="story-panel-heading">
                 <p className="eyebrow">Reading story</p>
                 <h2>Generate a vocabulary story</h2>
+                <p className="story-ai-disclaimer">
+                  <Sparkles size={14} aria-hidden="true" />
+                  <span>
+                    <strong> Stories are generated with Cloudflare AI and may contain mistakes. Donations help fund access to stronger models so future stories can be even better.</strong>
+                  </span>
+                </p>
               </div>
               <button
                 className="icon-button"
@@ -607,6 +703,7 @@ function App() {
                 onClick={() => {
                   setIsStoryPanelOpen(false);
                   setStoryError(null);
+                  setStoryCaptchaToken(null);
                 }}
               >
                 <X size={18} aria-hidden="true" />
@@ -699,12 +796,15 @@ function App() {
                 <div className="story-vocabulary-strip">
                   <div className="story-vocabulary-meta">
                     <strong>{storyVocabCharacters}</strong>
-                    <span>of {availableStoryVocabCharacters} worksheet chars selected</span>
+                    <span>
+                      of {availableStoryVocabCharacters} story-limit chars selected across {storyTermsForRun.length} terms
+                    </span>
                   </div>
                   <p className="story-vocabulary-note">
                     {unusedStoryVocabCharacters > 0
-                      ? `${unusedStoryVocabCharacters} worksheet chars are not used yet. Add more or longer stories to include all vocabulary.`
-                      : "All available vocabulary is included in this story mix."}
+                      ? `${unusedStoryVocabCharacters} chars from this sample are not used yet. Add more or longer stories to include them.`
+                      : "All vocabulary in this random sample is included in the story mix."}
+                    {` The sample is mixed from all ${totalStoryVocabCharacters} worksheet Hanzi, with at most ${MAX_STORY_VOCAB_CHARACTERS} per run.`}
                   </p>
                   <div className="story-term-preview" aria-label="Vocabulary selected for this story run">
                     {storyTermsPreview.length > 0 ? (
@@ -720,14 +820,49 @@ function App() {
                   </div>
                 </div>
               </div>
+
+              <div className="story-option story-captcha-option">
+                <span>Human verification</span>
+                {isLoadingStoryCaptcha && (
+                  <div className="captcha-loading">
+                    <LoaderCircle className="spin" size={18} aria-hidden="true" />
+                    Loading verification…
+                  </div>
+                )}
+                {storyCaptchaConfig && (
+                  <TurnstileWidget
+                    ref={turnstileWidgetRef}
+                    siteKey={storyCaptchaConfig.siteKey}
+                    action={storyCaptchaConfig.action}
+                    onTokenChange={handleStoryCaptchaTokenChange}
+                  />
+                )}
+                {storyCaptchaError && (
+                  <div className="captcha-config-error" role="alert">
+                    <span>{storyCaptchaError}</span>
+                    <button className="secondary-button" type="button" onClick={loadStoryCaptchaConfig}>
+                      <RefreshCw size={16} aria-hidden="true" />
+                      Retry verification
+                    </button>
+                  </div>
+                )}
+              </div>
             </div>
 
             <div className="story-actions">
-              <button className="primary-button" type="button" disabled={isGeneratingStories} onClick={handleGenerateStories}>
+              <button
+                className="primary-button"
+                type="button"
+                disabled={isGeneratingStories || !storyCaptchaToken}
+                title={!storyCaptchaToken ? "Complete the human verification first" : undefined}
+                onClick={handleGenerateStories}
+              >
                 {isGeneratingStories ? <LoaderCircle className="spin" size={18} aria-hidden="true" /> : <Sparkles size={18} aria-hidden="true" />}
-                {readingStories.length > 0 ? "Regenerate" : "Generate story preview"}
+                {isGeneratingStories
+                  ? `Generating ${storyGenerationProgress.completed}/${storyGenerationProgress.total}…`
+                  : readingStories.length > 0 ? "Regenerate" : "Generate story preview"}
               </button>
-              <button className="primary-button" type="button" disabled={readingStories.length === 0 || isDownloadingStories} onClick={handleDownloadStoryPdf}>
+              <button className="primary-button" type="button" disabled={readingStories.length === 0 || isDownloadingStories || isGeneratingStories} onClick={handleDownloadStoryPdf}>
                 {isDownloadingStories ? <LoaderCircle className="spin" size={18} aria-hidden="true" /> : <Download size={18} aria-hidden="true" />}
                 Download story PDF
               </button>
@@ -735,18 +870,46 @@ function App() {
 
             {storyError && <Notice tone="error" messages={[storyError]} />}
 
+            {isGeneratingStories && storyGenerationProgress.total > 0 && (
+              <p className="story-generation-progress" role="status">
+                <LoaderCircle className="spin" size={17} aria-hidden="true" />
+                {storyGenerationProgress.completed} of {storyGenerationProgress.total} stories finished. Completed stories appear below as they become ready.
+              </p>
+            )}
+
+            {storyFailures.length > 0 && (
+              <Notice
+                tone="warning"
+                messages={storyFailures.map((failure) => `Story ${failure.story_index} failed: ${failure.error}`)}
+              />
+            )}
+
             {readingStories.length > 0 && (
               <div className="story-preview-list">
                 {readingStories.map((story, index) => (
                   <article className="story-card" key={`${story.title}-${index}`}>
                     <div className="story-card-header">
-                      <h3>Story {index + 1}: {story.title}</h3>
+                      <h3>Story {story.story_index ?? index + 1}: {story.title}</h3>
                       <div className="story-vocab">
                         {story.used_vocab.map((term) => (
                           <span key={term}>{term}</span>
                         ))}
                       </div>
                     </div>
+
+                    {story.missing_vocab && story.missing_vocab.length > 0 && (
+                      <p className="story-omission-warning">
+                        <AlertCircle size={16} aria-hidden="true" />
+                        <span>AI omitted after correction: {story.missing_vocab.join(", ")}</span>
+                      </p>
+                    )}
+
+                    {story.quality_warnings?.map((warning) => (
+                      <p className="story-omission-warning" key={warning}>
+                        <AlertCircle size={16} aria-hidden="true" />
+                        <span>Quality note: {warning}</span>
+                      </p>
+                    ))}
 
                     <p className="story-text">
                       {story.segments.map((segment, segmentIndex) =>
@@ -831,6 +994,10 @@ function App() {
                   {wordInfos.map((word, index) => (
                     <div className="word-row" key={`${word.characters}-${index}`}>
                       <div className="word-token">{word.characters}</div>
+                      <label className="field compact-field">
+                        <span>Pinyin</span>
+                        <input value={word.pinyin} onChange={(event) => updateWordPinyin(index, event.target.value)} />
+                      </label>
                       <DefinitionTags values={word.definition} onChange={(definitions) => updateWordDefinitions(index, definitions)} />
                     </div>
                   ))}
@@ -946,6 +1113,7 @@ function buildSheetPayload(
   });
 
   words.forEach((word, wordIndex) => {
+    payload[`word${wordIndex}pinyin`] = word.pinyin;
     word.definition.filter(Boolean).forEach((definition, definitionIndex) => {
       payload[`word${wordIndex}definition${definitionIndex}`] = definition;
     });
@@ -995,6 +1163,11 @@ function formatImportedCharacters(characters: CharacterInfo[], words: WordInfo[]
 }
 
 function getRequiredStoryTerms(characters: CharacterInfo[], words: WordInfo[]): StoryTermCandidate[] {
+  const indexedTerms = getIndexedStoryTerms(characters, words);
+  if (indexedTerms !== null) {
+    return indexedTerms;
+  }
+
   const characterCounts = new Map<string, number>();
   characters.forEach((info) => {
     if (!info.character) {
@@ -1038,21 +1211,90 @@ function getRequiredStoryTerms(characters: CharacterInfo[], words: WordInfo[]): 
   return terms;
 }
 
+function getIndexedStoryTerms(characters: CharacterInfo[], words: WordInfo[]): StoryTermCandidate[] | null {
+  if (words.length === 0) {
+    return null;
+  }
+
+  const sourceCharacters = characters.map((info) => info.character);
+  const ranges = new Map<number, { end: number; term: string }>();
+  const coveredIndexes = new Set<number>();
+  for (const word of words) {
+    const begin = word.character_begin_index;
+    const end = word.character_end_index;
+    if (
+      !Number.isInteger(begin) ||
+      !Number.isInteger(end) ||
+      begin === undefined ||
+      end === undefined ||
+      begin < 0 ||
+      end < begin ||
+      end >= sourceCharacters.length ||
+      sourceCharacters.slice(begin, end + 1).join("") !== word.characters
+    ) {
+      return null;
+    }
+    for (let index = begin; index <= end; index += 1) {
+      if (coveredIndexes.has(index)) {
+        return null;
+      }
+      coveredIndexes.add(index);
+    }
+    ranges.set(begin, { end, term: word.characters });
+  }
+
+  const terms: StoryTermCandidate[] = [];
+  const termsByText = new Map<string, StoryTermCandidate>();
+  function addTerm(term: string, sourceCharacters: number) {
+    if (!term || sourceCharacters <= 0) {
+      return;
+    }
+    const existing = termsByText.get(term);
+    if (existing) {
+      existing.sourceCharacters += sourceCharacters;
+      return;
+    }
+    const candidate = { term, sourceCharacters };
+    terms.push(candidate);
+    termsByText.set(term, candidate);
+  }
+
+  let index = 0;
+  while (index < sourceCharacters.length) {
+    const range = ranges.get(index);
+    if (range) {
+      addTerm(range.term, range.end - index + 1);
+      index = range.end + 1;
+    } else {
+      addTerm(sourceCharacters[index], 1);
+      index += 1;
+    }
+  }
+  return terms;
+}
+
 function countTermCharacters(terms: StoryTermCandidate[]) {
   return terms.reduce((count, term) => count + term.sourceCharacters, 0);
 }
 
-function getLimitedStoryTerms(terms: StoryTermCandidate[], maxCharacters = MAX_STORY_VOCAB_CHARACTERS) {
+function getLimitedStoryTerms(
+  terms: StoryTermCandidate[],
+  maxCharacters = MAX_STORY_VOCAB_CHARACTERS,
+  maxTerms = MAX_STORY_VOCAB_TERMS
+) {
   const limited: StoryTermCandidate[] = [];
   let count = 0;
   const characterLimit = Math.min(maxCharacters, MAX_STORY_VOCAB_CHARACTERS);
   for (const term of terms) {
+    if (limited.length >= maxTerms) {
+      break;
+    }
     const termSize = term.sourceCharacters;
     if (termSize === 0) {
       continue;
     }
     if (count + termSize > characterLimit) {
-      break;
+      continue;
     }
     limited.push(term);
     count += termSize;
@@ -1060,13 +1302,43 @@ function getLimitedStoryTerms(terms: StoryTermCandidate[], maxCharacters = MAX_S
   return limited;
 }
 
+function createRandomSeed() {
+  if (typeof crypto !== "undefined" && typeof crypto.getRandomValues === "function") {
+    return crypto.getRandomValues(new Uint32Array(1))[0];
+  }
+  return Math.floor(Math.random() * 0x100000000);
+}
+
+function shuffleStoryTerms(terms: StoryTermCandidate[], seed: number) {
+  const shuffled = [...terms];
+  let state = seed >>> 0;
+  function nextRandom() {
+    state += 0x6d2b79f5;
+    let value = state;
+    value = Math.imul(value ^ (value >>> 15), value | 1);
+    value ^= value + Math.imul(value ^ (value >>> 7), value | 61);
+    return ((value ^ (value >>> 14)) >>> 0) / 0x100000000;
+  }
+
+  for (let index = shuffled.length - 1; index > 0; index -= 1) {
+    const swapIndex = Math.floor(nextRandom() * (index + 1));
+    [shuffled[index], shuffled[swapIndex]] = [shuffled[swapIndex], shuffled[index]];
+  }
+  return shuffled;
+}
+
 function getDefaultStoryPlan(terms: StoryTermCandidate[]): StoryPlan {
-  const limitedTerms = getLimitedStoryTerms(terms);
+  const limitedTerms = getLimitedStoryTerms(
+    terms,
+    MAX_STORY_VOCAB_CHARACTERS,
+    MAX_STORY_VOCAB_TERMS
+  );
   if (limitedTerms.length === 0) {
     return { short: 1, medium: 0, long: 0 };
   }
 
   const vocabCharacters = countTermCharacters(limitedTerms);
+  const vocabTerms = limitedTerms.length;
   const maxUsefulStories = Math.min(MAX_READING_STORIES, limitedTerms.length);
   let bestPlan: StoryPlan = { short: 1, medium: 0, long: 0 };
   let bestScore = Number.POSITIVE_INFINITY;
@@ -1083,8 +1355,16 @@ function getDefaultStoryPlan(terms: StoryTermCandidate[]): StoryPlan {
           short * SHORT_STORY_VOCAB_CHARACTERS +
           medium * MEDIUM_STORY_VOCAB_CHARACTERS +
           long * LONG_STORY_VOCAB_CHARACTERS;
-        const underfill = Math.max(0, vocabCharacters - capacity);
-        const overfill = Math.max(0, capacity - vocabCharacters);
+        const termCapacity =
+          short * SHORT_STORY_VOCAB_TERMS +
+          medium * MEDIUM_STORY_VOCAB_TERMS +
+          long * LONG_STORY_VOCAB_TERMS;
+        const underfill =
+          Math.max(0, vocabCharacters - capacity) +
+          Math.max(0, vocabTerms - termCapacity);
+        const overfill =
+          Math.max(0, capacity - vocabCharacters) +
+          Math.max(0, termCapacity - vocabTerms);
         const score = underfill * 1000 + overfill + storyTotal * 2;
 
         if (score < bestScore) {
@@ -1117,6 +1397,15 @@ function getStoryPlanVocabBudget(plan: StoryPlan) {
   );
 }
 
+function getStoryPlanVocabTermBudget(plan: StoryPlan) {
+  return Math.min(
+    MAX_STORY_VOCAB_TERMS,
+    plan.short * SHORT_STORY_VOCAB_TERMS +
+      plan.medium * MEDIUM_STORY_VOCAB_TERMS +
+      plan.long * LONG_STORY_VOCAB_TERMS
+  );
+}
+
 function formatStoryPlan(plan: StoryPlan) {
   const selectedOptions = storyLengthOptions.filter((option) => plan[option.value] > 0);
   if (selectedOptions.length === 1) {
@@ -1126,6 +1415,10 @@ function formatStoryPlan(plan: StoryPlan) {
   const parts = selectedOptions.map((option) => `${plan[option.value]} ${option.label.toLowerCase()}`);
 
   return parts.length > 0 ? parts.join(", ") : "No stories";
+}
+
+function wait(milliseconds: number) {
+  return new Promise((resolve) => window.setTimeout(resolve, milliseconds));
 }
 
 function downloadBlob(blob: Blob, filename: string) {

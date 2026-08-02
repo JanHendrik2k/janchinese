@@ -2,9 +2,11 @@
 import datetime
 import getopt
 import json
+import logging
 import os
 import shutil
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from threading import Lock
 
@@ -13,9 +15,10 @@ from flask_cors import CORS
 from flask_restful import Api, Resource
 from werkzeug.exceptions import RequestEntityTooLarge
 
-from app_security import AnonymousSessionManager, SESSION_COOKIE_NAME, \
-    SESSION_MAX_AGE_SECONDS, RateLimitExceeded, SlidingWindowRateLimiter
-from app_store import AppStore, load_or_create_secret
+from app_security import AnonymousSessionManager, CaptchaRejected, CaptchaUnavailable, \
+    SESSION_COOKIE_NAME, SESSION_MAX_AGE_SECONDS, RateLimitExceeded, \
+    SlidingWindowRateLimiter, TurnstileVerifier
+from app_store import AppStore, DEFAULT_STORY_JOB_TTL_SECONDS, load_or_create_secret
 from exceptions import GenException
 from generator import Generator, CHARACTERS_FILE, WORDS_FILE, SHEET_FILE
 from anki_apkg import generate_anki_apkg, generate_anki_apkg_from_details
@@ -32,8 +35,11 @@ MAX_STORY_TITLE_LENGTH = 80
 MAX_PINYIN_LENGTH = 80
 MAX_DEFINITION_LENGTH = 500
 MAX_WORD_DEFINITIONS = 12
+MAX_STORY_VOCAB_TERMS = 100
 MAX_CLIENT_EVENT_METADATA = 12
 DEFAULT_WORKSHEET_TTL_SECONDS = 24 * 60 * 60
+DEFAULT_STORY_JOB_WORKERS = 2
+STORY_CAPTCHA_ACTION = 'generate_reading_stories'
 
 RATE_LIMITS = {
     'generate_infos': ((30, 60), (180, 60)),
@@ -43,10 +49,12 @@ RATE_LIMITS = {
     'generate_anki': ((20, 60), (120, 60)),
     'generate_story_pdf': ((20, 60), (120, 60)),
     'generate_stories': ((5, 60 * 60), (40, 60 * 60)),
+    'retrieve_story_job': ((300, 60), (1200, 60)),
     'client_event': ((120, 60), (600, 60)),
 }
 
 error_lock = Lock()
+logger = logging.getLogger(__name__)
 
 
 def create_app(test_config=None):
@@ -62,7 +70,16 @@ def create_app(test_config=None):
     app.config['CWG_STORE'] = AppStore(config['CWG_DATA_DIR'], config['CWG_SESSION_SECRET'])
     app.config['CWG_SESSION_MANAGER'] = AnonymousSessionManager(config['CWG_SESSION_SECRET'])
     app.config['CWG_RATE_LIMITER'] = SlidingWindowRateLimiter()
+    app.config['CWG_TURNSTILE_VERIFIER'] = config.get('CWG_TURNSTILE_VERIFIER') or \
+        _create_turnstile_verifier(config)
     app.config['CWG_STORE'].cleanup_old_worksheets(config['CWG_WORKSHEET_TTL_SECONDS'])
+    app.config['CWG_STORE'].cleanup_old_story_jobs(config['CWG_STORY_JOB_TTL_SECONDS'])
+    app.config['CWG_STORY_JOB_EXECUTOR'] = config.get('CWG_STORY_JOB_EXECUTOR')
+    if app.config['CWG_STORY_JOB_EXECUTOR'] == None and not config.get('TESTING'):
+        app.config['CWG_STORY_JOB_EXECUTOR'] = ThreadPoolExecutor(
+            max_workers=config['CWG_STORY_JOB_WORKERS'],
+            thread_name_prefix='story-job'
+        )
 
     _configure_cors(app, config['CWG_CORS_ORIGINS'])
 
@@ -107,6 +124,8 @@ def create_app(test_config=None):
     api.add_resource(RetrieveSheet, '/retrieve_sheet')
     api.add_resource(GenerateStoryPdf, '/generate_story_pdf')
     api.add_resource(GenerateReadingStories, '/generate_reading_stories')
+    api.add_resource(RetrieveReadingStoryJob, '/reading_story_jobs/<string:job_id>')
+    api.add_resource(StoryCaptchaConfig, '/story_captcha_config')
     api.add_resource(RetrieveCount, '/retrieve_count')
     api.add_resource(UsageStats, '/usage_stats')
     api.add_resource(ClientEvent, '/client_event')
@@ -198,13 +217,19 @@ class GenerateAnkiApkg(Resource):
                     pleco_export = content.decode('utf-8-sig')
                 except UnicodeDecodeError:
                     raise GenException('Pleco export must be a UTF-8 text file')
-                apkg = generate_anki_apkg(pleco_export)
+                apkg = generate_anki_apkg(
+                    pleco_export,
+                    cedict_path=current_app.config['CEDICT_PATH']
+                )
                 track_event('anki_generated', 200, {'source': 'pleco', 'upload_bytes': len(content)})
             elif request.is_json:
                 request_args = request.get_json(silent=True)
                 if not isinstance(request_args, dict):
                     raise GenException('Invalid Anki flashcard details')
-                apkg = generate_anki_apkg_from_details(request_args)
+                apkg = generate_anki_apkg_from_details(
+                    request_args,
+                    cedict_path=current_app.config['CEDICT_PATH']
+                )
                 track_event('anki_generated', 200, {
                     'source': 'details',
                     'characters': len(request_args.get('characters') or []),
@@ -341,11 +366,23 @@ class GenerateReadingStories(Resource):
         if request_args == None:
             return error_response('Invalid parameters', 400)
 
+        captcha_error = verify_story_captcha(request_args.get('captchaToken'))
+        if captcha_error != None:
+            return captcha_error
+
         try:
             safe_args = validate_story_generation_request(request_args)
-            stories = generate_reading_stories(safe_args)
-            track_event('stories_generated', 200, {
-                'stories': len(stories.get('stories') or []),
+            story_count = _requested_story_count(safe_args)
+            store().cleanup_old_story_jobs(current_app.config['CWG_STORY_JOB_TTL_SECONDS'])
+            job_id = store().create_story_job(current_session_id(), story_count)
+            _submit_story_job(
+                current_app._get_current_object(),
+                job_id,
+                current_session_id(),
+                safe_args
+            )
+            track_event('stories_queued', 202, {
+                'stories': story_count,
                 'characters': len(safe_args.get('characters') or []),
                 'words': len(safe_args.get('words') or [])
             })
@@ -357,7 +394,163 @@ class GenerateReadingStories(Resource):
             track_event('stories_failed', 500)
             return error_response(INTERNAL_ERROR_MSG, 500)
 
-        return api_response(stories)
+        return api_response({
+            'jobId': job_id,
+            'status': 'queued',
+            'storyCount': story_count
+        }, 202)
+
+
+class RetrieveReadingStoryJob(Resource):
+    def get(self, job_id):
+        limited = enforce_rate_limit('retrieve_story_job')
+        if limited != None:
+            return limited
+
+        job = store().get_story_job(job_id, current_session_id())
+        if job == None:
+            return error_response('Story generation job was not found', 404)
+
+        stories = []
+        failures = []
+        pending = []
+        for result in job.results:
+            story_index = int(result.get('story_index') or 0)
+            if result.get('status') == 'completed' and isinstance(result.get('story'), dict):
+                story = dict(result['story'])
+                story['story_index'] = story_index
+                stories.append(story)
+            elif result.get('status') == 'failed':
+                failures.append({
+                    'story_index': story_index,
+                    'error': str(result.get('error') or 'Story generation failed')
+                })
+            else:
+                pending.append(story_index)
+
+        return api_response({
+            'jobId': job.id,
+            'status': job.status,
+            'storyCount': job.story_count,
+            'completedCount': len(stories) + len(failures),
+            'stories': stories,
+            'failures': failures,
+            'pendingStoryIndexes': pending,
+            'error': job.error or None
+        })
+
+
+def _submit_story_job(app, job_id, session_id, safe_args):
+    executor = app.config.get('CWG_STORY_JOB_EXECUTOR')
+    if executor == None:
+        _run_story_job(
+            app.config['CWG_STORE'],
+            app.config['CEDICT_PATH'],
+            job_id,
+            session_id,
+            safe_args
+        )
+        return
+    executor.submit(
+        _run_story_job,
+        app.config['CWG_STORE'],
+        app.config['CEDICT_PATH'],
+        job_id,
+        session_id,
+        safe_args
+    )
+
+
+def _run_story_job(app_store, cedict_path, job_id, session_id, safe_args):
+    app_store.start_story_job(job_id)
+
+    def record_result(story_index, story, error):
+        app_store.record_story_job_result(
+            job_id,
+            story_index,
+            story=story,
+            error=error
+        )
+
+    try:
+        result = generate_reading_stories(
+            safe_args,
+            cedict_path,
+            allow_partial=True,
+            on_story_result=record_result
+        )
+        stories = result.get('stories') or []
+        failures = result.get('failures') or []
+        failed_indexes = {
+            int(failure.get('story_index') or 0)
+            for failure in failures
+            if isinstance(failure, dict)
+        }
+        successful_indexes = [
+            index for index in range(1, _requested_story_count(safe_args) + 1)
+            if index not in failed_indexes
+        ]
+        for story_index, story in zip(successful_indexes, stories):
+            app_store.record_story_job_result(job_id, story_index, story=story)
+        for failure in failures:
+            if isinstance(failure, dict):
+                app_store.record_story_job_result(
+                    job_id,
+                    int(failure.get('story_index') or 0),
+                    error=str(failure.get('error') or 'Story generation failed')
+                )
+        job = app_store.get_story_job(job_id, session_id)
+        if job != None:
+            for pending_result in job.results:
+                if pending_result.get('status') not in ['completed', 'failed']:
+                    app_store.record_story_job_result(
+                        job_id,
+                        int(pending_result.get('story_index') or 0),
+                        error='The AI returned no result for this story'
+                    )
+        app_store.track_event(
+            'stories_generated' if len(failures) == 0 else 'stories_partially_generated',
+            session_id,
+            None,
+            200 if len(failures) == 0 else 207,
+            {
+                'stories': len(stories),
+                'failures': len(failures),
+                'characters': len(safe_args.get('characters') or []),
+                'words': len(safe_args.get('words') or [])
+            }
+        )
+    except GenException as error:
+        app_store.fail_story_job(job_id, str(error))
+        app_store.track_event('stories_failed', session_id, None, 400)
+    except Exception:
+        logger.exception('Reading story job %s failed unexpectedly', job_id)
+        app_store.fail_story_job(job_id, 'Reading story generation failed unexpectedly')
+        app_store.track_event('stories_failed', session_id, None, 500)
+
+
+def _requested_story_count(safe_args):
+    story_lengths = safe_args.get('storyLengths') or []
+    if len(story_lengths) > 0:
+        return max(1, min(5, len(story_lengths)))
+    try:
+        return max(1, min(5, int(safe_args.get('count') or 2)))
+    except Exception:
+        return 2
+
+
+class StoryCaptchaConfig(Resource):
+    def get(self):
+        if not story_captcha_is_configured():
+            return error_response(
+                'Reading story verification is not configured on the server.',
+                503
+            )
+        return api_response({
+            'provider': 'turnstile',
+            'siteKey': current_app.config['TURNSTILE_SITE_KEY'],
+            'action': STORY_CAPTCHA_ACTION
+        })
 
 
 class RetrieveCount(Resource):
@@ -468,7 +661,18 @@ def update_words_file(working_directory, request_args):
         lines = f_orig.readlines()
 
     word_definitions = []
+    word_pinyins = []
     for i in range(len(lines)):
+        pinyin_key = 'word' + str(i) + 'pinyin'
+        if pinyin_key in request_args:
+            word_pinyins.append(clean_text(
+                request_args.get(pinyin_key),
+                MAX_PINYIN_LENGTH,
+                'Word pinyin'
+            ))
+        else:
+            word_pinyins.append(None)
+
         j = 0
         definitions = []
         while ('word' + str(i) + 'definition' + str(j)) in request_args:
@@ -486,6 +690,8 @@ def update_words_file(working_directory, request_args):
     with open(new_file_path, 'w', encoding='utf8') as f_new:
         for index, line in enumerate(lines):
             word = json.loads(line)
+            if word_pinyins[index] != None:
+                word['pinyin'] = word_pinyins[index]
             word['definition'] = word_definitions[index]
             f_new.write(json.dumps(word, ensure_ascii=False) + '\n')
     shutil.copy(new_file_path, file_path)
@@ -516,7 +722,10 @@ def get_words(working_directory, characters):
                 chars.append(characters[i]['character'])
             words.append({
                 'characters': ''.join(chars),
-                'definition': word['definition']
+                'pinyin': word.get('pinyin', ''),
+                'definition': word['definition'],
+                'character_begin_index': word['character_begin_index'],
+                'character_end_index': word['character_end_index']
             })
     return words
 
@@ -546,22 +755,42 @@ def validate_story_generation_request(request_args):
         definitions = word.get('definition') or []
         if not isinstance(definitions, list):
             definitions = [definitions]
-        safe_words.append({
+        safe_word = {
             'characters': clean_text(word.get('characters'), 40, 'Word'),
+            'pinyin': clean_text(word.get('pinyin') or '', MAX_PINYIN_LENGTH, 'Word pinyin'),
             'definition': [
                 clean_text(definition, MAX_DEFINITION_LENGTH, 'Word definition')
                 for definition in definitions[:MAX_WORD_DEFINITIONS]
             ]
-        })
+        }
+        begin_index = word.get('character_begin_index')
+        end_index = word.get('character_end_index')
+        if (
+            isinstance(begin_index, int) and not isinstance(begin_index, bool) and
+            isinstance(end_index, int) and not isinstance(end_index, bool) and
+            0 <= begin_index <= end_index < len(characters)
+        ):
+            safe_word['character_begin_index'] = begin_index
+            safe_word['character_end_index'] = end_index
+        safe_words.append(safe_word)
 
     story_lengths = request_args.get('storyLengths') or []
     if not isinstance(story_lengths, list):
         story_lengths = []
+    vocabulary_terms = request_args.get('vocabularyTerms')
+    if isinstance(vocabulary_terms, list):
+        vocabulary_terms = [
+            clean_text(term, 40, 'Vocabulary term')
+            for term in vocabulary_terms[:MAX_STORY_VOCAB_TERMS]
+        ]
+    else:
+        vocabulary_terms = None
 
     return {
         'characters': safe_characters,
         'words': safe_words,
-        'storyLengths': [value for value in story_lengths[:4] if value in ['short', 'medium', 'long']],
+        'vocabularyTerms': vocabulary_terms,
+        'storyLengths': [value for value in story_lengths[:5] if value in ['short', 'medium', 'long']],
         'length': request_args.get('length'),
         'count': request_args.get('count'),
         'level': request_args.get('level'),
@@ -576,7 +805,7 @@ def validate_story_pdf_request(request_args):
     stories = request_args.get('stories')
     if not isinstance(stories, list) or len(stories) == 0:
         raise GenException('No stories provided')
-    if len(stories) > 4:
+    if len(stories) > 5:
         raise GenException('Too many stories')
 
     safe_stories = []
@@ -621,6 +850,14 @@ def validate_story_pdf_request(request_args):
                 clean_text(term, 40, 'Vocabulary')
                 for term in (story.get('used_vocab') or [])[:120]
             ] if isinstance(story.get('used_vocab') or [], list) else [],
+            'missing_vocab': [
+                clean_text(term, 40, 'Missing vocabulary')
+                for term in (story.get('missing_vocab') or [])[:20]
+            ] if isinstance(story.get('missing_vocab') or [], list) else [],
+            'quality_warnings': [
+                clean_text(warning, 500, 'Story quality warning')
+                for warning in (story.get('quality_warnings') or [])[:5]
+            ] if isinstance(story.get('quality_warnings') or [], list) else [],
             'pinyin': clean_text(story.get('pinyin') or '', 6000, 'Pinyin'),
             'translation': clean_text(story.get('translation') or '', 6000, 'Translation'),
             'glossary': safe_glossary
@@ -667,6 +904,42 @@ def enforce_rate_limit(scope):
         track_event('rate_limited', 429, {'scope': scope})
         return response
     return None
+
+
+def verify_story_captcha(token):
+    if not story_captcha_is_configured():
+        track_event('story_captcha_unconfigured', 503)
+        return error_response(
+            'Reading story verification is not configured on the server.',
+            503
+        )
+
+    try:
+        current_app.config['CWG_TURNSTILE_VERIFIER'].verify(token, _client_ip())
+    except CaptchaRejected as error:
+        track_event('story_captcha_rejected', 403, {'reason': error.reason})
+        return error_response(
+            'Human verification failed or expired. Please complete it again.',
+            403
+        )
+    except CaptchaUnavailable as error:
+        log_error('', 'Turnstile verification unavailable: ' + str(error))
+        track_event('story_captcha_unavailable', 503)
+        return error_response(
+            'Human verification is temporarily unavailable. Please try again.',
+            503
+        )
+
+    track_event('story_captcha_verified', 200)
+    return None
+
+
+def story_captcha_is_configured():
+    return bool(
+        current_app.config.get('TURNSTILE_SITE_KEY') and
+        current_app.config.get('TURNSTILE_SECRET_KEY') and
+        current_app.config.get('CWG_TURNSTILE_VERIFIER')
+    )
 
 
 def track_event(event_type, status_code=200, metadata=None):
@@ -754,6 +1027,13 @@ def _load_config(overrides):
         'CWG_COOKIE_SAMESITE': overrides.get('CWG_COOKIE_SAMESITE', os.environ.get('CWG_COOKIE_SAMESITE', 'Lax')),
         'CWG_CORS_ORIGINS': overrides.get('CWG_CORS_ORIGINS', _configured_cors_origins()),
         'CWG_WORKSHEET_TTL_SECONDS': int(overrides.get('CWG_WORKSHEET_TTL_SECONDS', os.environ.get('CWG_WORKSHEET_TTL_SECONDS', DEFAULT_WORKSHEET_TTL_SECONDS))),
+        'CWG_STORY_JOB_TTL_SECONDS': int(overrides.get('CWG_STORY_JOB_TTL_SECONDS', os.environ.get('CWG_STORY_JOB_TTL_SECONDS', DEFAULT_STORY_JOB_TTL_SECONDS))),
+        'CWG_STORY_JOB_WORKERS': max(1, int(overrides.get('CWG_STORY_JOB_WORKERS', os.environ.get('CWG_STORY_JOB_WORKERS', DEFAULT_STORY_JOB_WORKERS)))),
+        'CWG_TRUST_PROXY_HEADERS': overrides.get('CWG_TRUST_PROXY_HEADERS', os.environ.get('CWG_TRUST_PROXY_HEADERS') == '1'),
+        'TURNSTILE_SITE_KEY': overrides.get('TURNSTILE_SITE_KEY', os.environ.get('TURNSTILE_SITE_KEY', '')).strip(),
+        'TURNSTILE_SECRET_KEY': overrides.get('TURNSTILE_SECRET_KEY', os.environ.get('TURNSTILE_SECRET_KEY', '')).strip(),
+        'TURNSTILE_EXPECTED_HOSTNAMES': overrides.get('TURNSTILE_EXPECTED_HOSTNAMES', _configured_turnstile_hostnames()),
+        'TURNSTILE_TIMEOUT_SECONDS': float(overrides.get('TURNSTILE_TIMEOUT_SECONDS', os.environ.get('TURNSTILE_TIMEOUT_SECONDS', '10'))),
     }
     config.update(overrides)
     return config
@@ -781,14 +1061,46 @@ def _configure_cors(app, origins):
     )
 
 
-def _client_identifier():
+def _configured_turnstile_hostnames():
+    configured = os.environ.get('TURNSTILE_EXPECTED_HOSTNAMES', '')
+    return [hostname.strip() for hostname in configured.split(',') if hostname.strip() != '']
+
+
+def _create_turnstile_verifier(config):
+    secret_key = config.get('TURNSTILE_SECRET_KEY')
+    if not secret_key:
+        return None
+
+    expected_hostnames = config.get('TURNSTILE_EXPECTED_HOSTNAMES') or []
+    if isinstance(expected_hostnames, str):
+        expected_hostnames = [
+            hostname.strip()
+            for hostname in expected_hostnames.split(',')
+            if hostname.strip() != ''
+        ]
+    return TurnstileVerifier(
+        secret_key,
+        STORY_CAPTCHA_ACTION,
+        expected_hostnames,
+        config['TURNSTILE_TIMEOUT_SECONDS']
+    )
+
+
+def _client_ip():
     remote_addr = request.remote_addr or ''
-    user_agent = request.headers.get('User-Agent', '')
-    if os.environ.get('CWG_TRUST_PROXY_HEADERS') == '1':
+    if current_app.config.get('CWG_TRUST_PROXY_HEADERS'):
+        connecting_ip = request.headers.get('CF-Connecting-IP')
+        if connecting_ip:
+            return connecting_ip.strip()
         forwarded_for = request.headers.get('X-Forwarded-For')
         if forwarded_for:
-            remote_addr = forwarded_for.split(',', 1)[0].strip()
-    return remote_addr + '|' + user_agent
+            return forwarded_for.split(',', 1)[0].strip()
+    return remote_addr
+
+
+def _client_identifier():
+    user_agent = request.headers.get('User-Agent', '')
+    return _client_ip() + '|' + user_agent
 
 
 if __name__ == '__main__':

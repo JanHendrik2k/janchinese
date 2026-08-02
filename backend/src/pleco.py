@@ -1,6 +1,7 @@
 import re
 
 from exceptions import GenException
+from pinyin import convert_numbered_pinyin
 from word_manager import Word
 
 MAX_PLECO_WORD_CHARACTERS = 10
@@ -96,10 +97,18 @@ def parse_pleco_export(export_text, character_is_available=None):
                     str(MAX_PLECO_WORD_CHARACTERS) + ' Hanzi'
                 )
             else:
+                word_pinyin_parts = _split_pinyin_for_characters(
+                    pinyin,
+                    len(hanzi)
+                )
+                word_pinyin = pinyin
+                if word_pinyin_parts != None:
+                    word_pinyin = ' '.join(word_pinyin_parts)
                 words.append(Word(
                     begin_index,
                     end_index,
-                    _definition_parts(definition)
+                    _definition_parts(definition),
+                    convert_numbered_pinyin(word_pinyin)
                 ))
 
     if len(characters) == 0:

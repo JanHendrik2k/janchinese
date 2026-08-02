@@ -1,4 +1,5 @@
 import io
+import json
 import os
 import sqlite3
 import tempfile
@@ -16,6 +17,8 @@ from exceptions import GenException
 
 
 class TestAnkiApkg(unittest.TestCase):
+    CEDICT_PATH = '../cedict'
+
     def test_convert_numbered_pinyin_preserves_word_spacing(self):
         self.assertEqual('nǐ hǎo', convert_numbered_pinyin('ni3 hao3'))
         self.assertEqual('lǜ', convert_numbered_pinyin('lv4'))
@@ -71,10 +74,24 @@ class TestAnkiApkg(unittest.TestCase):
         self.assertEqual('你', notes[1].hanzi)
         self.assertEqual('you', notes[1].definition)
 
+    def test_parse_detail_anki_notes_prefers_edited_word_pinyin(self):
+        notes = parse_detail_anki_notes({
+            'characters': [
+                {'character': '长', 'pinyin': 'cháng', 'definition': 'long'},
+                {'character': '大', 'pinyin': 'dà', 'definition': 'big'},
+            ],
+            'words': [
+                {'characters': '长大', 'pinyin': 'zhang3 da4', 'definition': ['to grow up']},
+            ],
+        })
+
+        self.assertEqual('zhǎng dà', notes[0].pinyin)
+
     def test_generate_anki_apkg_writes_collection_and_media_manifest(self):
         package = generate_anki_apkg(
-            '你好\tni3 hao3\thello; hi\n' +
-            '姓\txing4\tsurname\n'
+            '不錯\tbu4 cuo4\tnot bad\n' +
+            '姓\txing4\tsurname\n',
+            cedict_path=self.CEDICT_PATH
         )
 
         with zipfile.ZipFile(io.BytesIO(package.getvalue())) as archive:
@@ -89,7 +106,7 @@ class TestAnkiApkg(unittest.TestCase):
                 notes_count = connection.execute('SELECT count(*) FROM notes').fetchone()[0]
                 cards_count = connection.execute('SELECT count(*) FROM cards').fetchone()[0]
                 fields = connection.execute('SELECT flds FROM notes ORDER BY id LIMIT 1').fetchone()[0]
-                model_names = connection.execute('SELECT models FROM col').fetchone()[0]
+                models = json.loads(connection.execute('SELECT models FROM col').fetchone()[0])
             finally:
                 connection.close()
         finally:
@@ -97,9 +114,14 @@ class TestAnkiApkg(unittest.TestCase):
 
         self.assertEqual(2, notes_count)
         self.assertEqual(4, cards_count)
-        self.assertEqual('你好', fields.split('\x1f')[0])
-        self.assertEqual('nǐ hǎo', fields.split('\x1f')[1])
-        self.assertIn('pleco-to-anki', model_names)
+        self.assertEqual('不錯', fields.split('\x1f')[0])
+        self.assertEqual('bù cuò', fields.split('\x1f')[1])
+        self.assertEqual('不错', fields.split('\x1f')[6])
+        model = models['1702011300001']
+        self.assertEqual('pleco-to-anki', model['name'])
+        for template in model['tmpls']:
+            self.assertNotIn('{{tts ', template['qfmt'])
+            self.assertIn('{{tts zh_CN:Audio}}', template['afmt'])
 
     def test_generate_anki_apkg_from_details_writes_reviewed_values(self):
         package = generate_anki_apkg_from_details({
@@ -109,7 +131,11 @@ class TestAnkiApkg(unittest.TestCase):
                 {'character': '球', 'pinyin': 'qiú', 'definition': 'ball'},
             ],
             'words': [
-                {'characters': '打球', 'definition': ['to play ball', 'edited definition']},
+                {
+                    'characters': '打球',
+                    'pinyin': 'da3 qiu2',
+                    'definition': ['to play ball', 'edited definition']
+                },
             ],
         })
         connection, db_path = _open_collection_from_package(package)
