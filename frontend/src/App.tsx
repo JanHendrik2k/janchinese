@@ -21,7 +21,7 @@ import {
   useRef,
   useState
 } from "react";
-import { API_URL, generateAnkiApkg, generateInfos, generatePlecoInfos, generateReadingStories, generateSheet, generateStoryPdf, retrieveCount, retrieveReadingStoryJob, retrieveSheet, retrieveStoryCaptchaConfig, trackClientEvent } from "./api";
+import { generateAnkiApkg, generateInfos, generatePlecoInfos, generateReadingStories, generateSheet, generateStoryPdf, retrieveCount, retrieveReadingStoryJob, retrieveSheet, retrieveStoryCaptchaConfig, trackClientEvent } from "./api";
 import SupportDialog from "./SupportDialog";
 import TurnstileWidget, { type TurnstileWidgetHandle } from "./TurnstileWidget";
 import type { CharacterInfo, Guide, ReadingStory, ReadingStoryFailure, StoryCaptchaConfig, StoryLength, StoryLevel, StrokeOrderColor, WordInfo } from "./types";
@@ -479,16 +479,15 @@ function App() {
   return (
     <main className="app-shell">
       <header className="topbar">
-        <a className="brand" href={getHomeUrl()} aria-label="Chinese Worksheet Generator home">
+        <a className="brand" href={getHomeUrl()} aria-label="JanChinese home">
           <span className="brand-mark">字</span>
           <span>
-            <strong>Chinese Worksheet Generator</strong>
+            <strong>JanChinese</strong>
             <small>Practice sheets with editable pinyin and definitions</small>
           </span>
         </a>
         <div className="topbar-meta">
           <span>{generatedCount === "N/A" ? "Count unavailable" : `${generatedCount} generated`}</span>
-          <span title={`Backend API: ${API_URL}`}>{generatedCount === "N/A" ? "API offline" : "API connected"}</span>
           <span>No sign-in needed</span>
         </div>
       </header>

@@ -1,0 +1,29 @@
+{
+	servers {
+		trusted_proxies static private_ranges
+		client_ip_headers X-Forwarded-For X-Real-IP
+	}
+}
+
+www.janchinese.com {
+	redir https://janchinese.com{uri} permanent
+}
+
+janchinese.com {
+	encode zstd gzip
+
+	handle_path /api/* {
+		reverse_proxy app:5002
+	}
+
+	handle {
+		reverse_proxy app:8000
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "same-origin"
+	}
+}

@@ -16,7 +16,7 @@ class TestServerApi(unittest.TestCase):
     def setUp(self):
         self.data_dir = tempfile.TemporaryDirectory()
         root_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), '../..'))
-        self.app = server.create_app({
+        self.test_config = {
             'TESTING': True,
             'MAKEMEAHANZI_PATH': os.path.join(root_dir, 'makemeahanzi'),
             'CEDICT_PATH': os.path.join(root_dir, 'cedict'),
@@ -27,7 +27,8 @@ class TestServerApi(unittest.TestCase):
             'CWG_SECURE_COOKIES': False,
             'CWG_COOKIE_SAMESITE': 'Lax',
             'CWG_WORKSHEET_TTL_SECONDS': 3600,
-        })
+        }
+        self.app = server.create_app(self.test_config)
 
     def tearDown(self):
         self.data_dir.cleanup()
@@ -131,6 +132,19 @@ class TestServerApi(unittest.TestCase):
         metadata_json = row[0]
         self.assertIn('"characters": 2', metadata_json)
         self.assertNotIn('你好', metadata_json)
+
+    def test_generated_count_persists_across_app_restart(self):
+        self.app.config['CWG_STORE'].track_event(
+            'sheet_generated',
+            'test-session',
+            None
+        )
+
+        restarted_app = server.create_app(self.test_config)
+        response = restarted_app.test_client().get('/retrieve_count')
+
+        self.assertEqual(200, response.status_code)
+        self.assertEqual({'count': '1'}, response.get_json())
 
     def test_client_event_rate_limit_returns_429(self):
         client = self.app.test_client()

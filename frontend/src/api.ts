@@ -23,7 +23,16 @@ export function getApiUrl() {
   }
 
   if (window.location.hostname) {
-    return `http://${window.location.hostname}:5002`;
+    // Keep the current two-port setup convenient for local Docker and Vite use.
+    // Production is served through a TLS reverse proxy, with the API mounted at
+    // /api on the same origin so browsers never make mixed-content requests.
+    if (import.meta.env.DEV || window.location.port === "8000") {
+      return `http://${window.location.hostname}:5002`;
+    }
+
+    if (window.location.origin && window.location.origin !== "null") {
+      return `${trimTrailingSlash(window.location.origin)}/api`;
+    }
   }
 
   return DEFAULT_API_URL;

@@ -1,4 +1,4 @@
-# Chinese Worksheet Generator
+# JanChinese
 Allows one to generate Chinese practice worksheets.
 
 [![Build Status](https://travis-ci.org/lucivpav/cwg.svg?branch=master)](https://travis-ci.org/lucivpav/cwg)
@@ -184,6 +184,55 @@ timeout with `TURNSTILE_TIMEOUT_SECONDS` (10 seconds by default).
 Tracking is first-party and anonymous. It records event counts, status codes, hashed client fingerprints, and small metadata such as character/word counts. Worksheet text and Pleco upload contents are not stored in analytics metadata.
 
 The Docker image runs the backend through Gunicorn. For direct production deployments, set `CWG_BACKEND_SERVER=gunicorn` and run `./run.sh` behind TLS/reverse proxy infrastructure.
+
+### Docker Compose deployment for janchinese.com
+
+The production Compose file publishes only Caddy on ports 80 and 443. The
+application joins a private proxy network plus an egress-capable network for
+Turnstile and Workers AI, but its own ports are not published to the host. Caddy
+terminates TLS, redirects `www` to the apex domain, serves the frontend, and
+forwards `/api/*` to the backend. Runtime data and Caddy certificates are kept in
+named Docker volumes.
+
+Clone the repository on the server so deployments can be updated with Git. The
+server needs read access to the GitHub repository (for a private repository, use
+a read-only deploy key):
+
+```
+git clone git@github.com:JanHendrik2k/ptpractice.git /home/dahlhues/apps/janchinese
+cd /home/dahlhues/apps/janchinese
+```
+
+Create the protected production environment file before starting the stack:
+
+```
+cp .env.production.example .env.production
+chmod 600 .env.production
+# Replace every credential placeholder in .env.production.
+docker compose -f docker-compose.production.yml up -d --build
+```
+
+For later deployments, keep `.env.production` in place and update with:
+
+```
+git pull --ff-only
+docker compose -f docker-compose.production.yml up -d --build
+```
+
+Check the deployment with:
+
+```
+docker compose -f docker-compose.production.yml ps
+docker compose -f docker-compose.production.yml logs --tail=100
+curl -fsS https://janchinese.com/api/health
+```
+
+The generated worksheet count is an event count in the SQLite database stored in
+the persistent `janchinese_app-data` volume. The explicit volume name lets the
+same data survive container restarts, rebuilds, and moving the Compose file to a
+fresh clone on the same server. The generated session secret and worksheet
+workspaces are stored there too. Do not run `docker compose down --volumes` during
+routine deployments because it deletes that persistent data.
 
 ## Running with Docker
 The Docker build downloads the Make Me a Hanzi dataset, CEDICT, TagManager, and the Source Han Sans font, so the build needs internet access.
