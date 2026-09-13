@@ -33,27 +33,27 @@ SMALL_FONT_SIZE = 7.5
 TINY_FONT_SIZE = 6
 REFERENCE_SIZE = 44
 STROKE_IMAGE_SIZE = 20
-MAX_STROKE_STEPS = 12
+COMPACT_STROKE_IMAGE_SIZE = 14
+COMPACT_STROKE_THRESHOLD = 12
+COMPACT_STROKE_ROWS = 2
 PRACTICE_CELLS = 10
 MODEL_CELLS = 1
 
 
-def select_stroke_steps(stroke_count, limit=MAX_STROKE_STEPS):
+def select_stroke_steps(stroke_count):
     if stroke_count <= 0:
         return []
-    if stroke_count <= limit:
-        return list(range(1, stroke_count + 1))
-    if limit <= 2:
-        return [1, stroke_count][:limit]
+    return list(range(1, stroke_count + 1))
 
-    selected = [1]
-    for index in range(1, limit - 1):
-        step = 1 + round(index * (stroke_count - 1) / (limit - 1))
-        if step not in selected:
-            selected.append(step)
-    if stroke_count not in selected:
-        selected.append(stroke_count)
-    return selected[:limit]
+
+def stroke_step_rows(steps):
+    if len(steps) <= COMPACT_STROKE_THRESHOLD:
+        return [steps]
+
+    steps_per_row = (len(steps) + COMPACT_STROKE_ROWS - 1) // \
+            COMPACT_STROKE_ROWS
+    return [steps[start:start + steps_per_row]
+            for start in range(0, len(steps), steps_per_row)]
 
 
 def page_ranges(item_count, page_size=CHARACTERS_PER_PAGE):
@@ -274,38 +274,49 @@ class WorksheetRenderer:
 
         self._draw_stroke_flow(assets["steps"], content_x, content_right,
                 row_top)
-        self._draw_form_line(info, assets, content_x, content_right, row_top)
+        self._draw_form_line(info, assets, content_x, content_right, row_top,
+                len(assets["steps"]) > COMPACT_STROKE_THRESHOLD)
         self._draw_practice_grid(assets.get("guide"), row_bottom)
 
     def _draw_stroke_flow(self, steps, content_x, content_right, row_top):
+        compact = len(steps) > COMPACT_STROKE_THRESHOLD
+        label_y = row_top - (57 if compact else 34)
         label = "STROKE FLOW"
         self.pdf.setFillColor(LIGHT_TEXT)
         self.pdf.setFont(self.font_name, TINY_FONT_SIZE)
-        self.pdf.drawString(content_x, row_top - 34, label)
+        self.pdf.drawString(content_x, label_y, label)
 
         images_x = content_x + 57
         available_width = content_right - images_x
         if len(steps) == 0:
             return
 
-        gap = 6
-        if len(steps) > 1:
-            gap = min(gap, (available_width - len(steps) * STROKE_IMAGE_SIZE) /
-                    (len(steps) - 1))
-        x = images_x
-        for step_number, image_path in steps:
-            self.pdf.drawImage(image_path, x, row_top - 56,
-                    STROKE_IMAGE_SIZE, STROKE_IMAGE_SIZE, mask="auto")
-            number = str(step_number)
-            self.pdf.setFillColor(WARM_ACCENT)
-            self.pdf.setFont(self.font_name, TINY_FONT_SIZE)
-            number_width = stringWidth(number, self.font_name, TINY_FONT_SIZE)
-            self.pdf.drawString(x + (STROKE_IMAGE_SIZE - number_width) / 2,
-                    row_top - 63, number)
-            x += STROKE_IMAGE_SIZE + gap
+        rows = stroke_step_rows(steps)
+        image_size = COMPACT_STROKE_IMAGE_SIZE if compact else STROKE_IMAGE_SIZE
+        image_ys = [row_top - 54, row_top - 75] if compact else [row_top - 56]
+        number_ys = [row_top - 59, row_top - 80] if compact else [row_top - 63]
 
-    def _draw_form_line(self, info, assets, content_x, content_right, row_top):
-        baseline = row_top - 74
+        for row_index, row in enumerate(rows):
+            gap = 6
+            if len(row) > 1:
+                gap = min(gap, (available_width - len(row) * image_size) /
+                        (len(row) - 1))
+            x = images_x
+            for step_number, image_path in row:
+                self.pdf.drawImage(image_path, x, image_ys[row_index],
+                        image_size, image_size, mask="auto")
+                number = str(step_number)
+                self.pdf.setFillColor(WARM_ACCENT)
+                self.pdf.setFont(self.font_name, TINY_FONT_SIZE)
+                number_width = stringWidth(number, self.font_name,
+                        TINY_FONT_SIZE)
+                self.pdf.drawString(x + (image_size - number_width) / 2,
+                        number_ys[row_index], number)
+                x += image_size + gap
+
+    def _draw_form_line(self, info, assets, content_x, content_right, row_top,
+            compact_stroke_flow=False):
+        baseline = row_top - (32 if compact_stroke_flow else 74)
         self.pdf.setFillColor(LIGHT_TEXT)
         self.pdf.setFont(self.font_name, TINY_FONT_SIZE)
         self.pdf.drawString(content_x, baseline, "RADICAL")
