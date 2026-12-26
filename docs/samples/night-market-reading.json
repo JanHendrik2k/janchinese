@@ -1,0 +1,53 @@
+{
+  "title": "Reading Stories",
+  "stories": [
+    {
+      "title": "Just a Cup of Tea",
+      "segments": [
+        {"text": "我陪阿姨去逛", "bold": false},
+        {"text": "夜市", "bold": true},
+        {"text": "。她說剛吃完飯，只想喝杯熱", "bold": false},
+        {"text": "茶", "bold": true},
+        {"text": "。等我買好", "bold": false},
+        {"text": "茶", "bold": true},
+        {"text": "回來，她手上已經有三種", "bold": false},
+        {"text": "小吃", "bold": true},
+        {"text": "了！", "bold": false}
+      ],
+      "pinyin": "Wǒ péi ā yí qù guàng yè shì。 Tā shuō gāng chī wán fàn， zhǐ xiǎng hē bēi rè chá。 Děng wǒ mǎi hǎo chá huí lái， tā shǒu shàng yǐ jīng yǒu sān zhǒng xiǎo chī le！",
+      "translation": "I went to the night market with my aunt. She had just eaten and said all she wanted was a cup of hot tea. By the time I got back with it, she was already holding three different snacks!",
+      "glossary": [
+        {"term": "夜市", "pinyin": "yè shì", "definition": "night market"},
+        {"term": "小吃", "pinyin": "xiǎo chī", "definition": "street food; snack"},
+        {"term": "茶", "pinyin": "chá", "definition": "tea"},
+        {"term": "想", "pinyin": "xiǎng", "definition": "to want; to think"},
+        {"term": "小", "pinyin": "xiǎo", "definition": "small"},
+        {"term": "說", "pinyin": "shuō", "definition": "to say"},
+        {"term": "買", "pinyin": "mǎi", "definition": "to buy"},
+        {"term": "吃", "pinyin": "chī", "definition": "to eat"},
+        {"term": "喝", "pinyin": "hē", "definition": "to drink"}
+      ]
+    },
+    {
+      "title": "Two Spoons",
+      "segments": [
+        {"text": "吃完", "bold": false},
+        {"text": "牛肉麵", "bold": true},
+        {"text": "，表哥說他再也吃不下了。我問他要不要吃", "bold": false},
+        {"text": "豆花", "bold": true},
+        {"text": "，他搖了搖頭。等我的", "bold": false},
+        {"text": "豆花", "bold": true},
+        {"text": "上桌，他卻拿了兩支湯匙回來。", "bold": false}
+      ],
+      "pinyin": "Chī wán niú ròu miàn， biǎo gē shuō tā zài yě chī bù xià le。 Wǒ wèn tā yào bù yào chī dòu huā， tā yáo le yáo tóu。 Děng wǒ de dòu huā shàng zhuō， tā què ná le liǎng zhī tāng chí huí lái。",
+      "translation": "After his beef noodle soup, my cousin said he was stuffed. When I asked if he wanted tofu pudding, he shook his head. But when mine arrived, he came back with two spoons.",
+      "glossary": [
+        {"term": "牛肉麵", "pinyin": "niú ròu miàn", "definition": "beef noodle soup"},
+        {"term": "豆花", "pinyin": "dòu huā", "definition": "tofu pudding"},
+        {"term": "要", "pinyin": "yào", "definition": "to want; will"},
+        {"term": "說", "pinyin": "shuō", "definition": "to say"},
+        {"term": "吃", "pinyin": "chī", "definition": "to eat"}
+      ]
+    }
+  ]
+}
