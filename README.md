@@ -1,9 +1,9 @@
 # ![JanChinese — Chinese handwriting practice and stories from your word list](docs/media/janchinese.png)
 
 <p align="center">
-  <a href="docs/samples/night-market-handwriting.pdf"><strong>Handwriting PDF</strong></a> &nbsp;·&nbsp;
-  <a href="docs/samples/night-market-reading.pdf"><strong>Reading PDF</strong></a> &nbsp;·&nbsp;
-  <a href="#run-locally"><strong>Run locally</strong></a>
+  <a href="docs/samples/night-market-handwriting.pdf"><strong>Writing&nbsp;PDF</strong></a> ·
+  <a href="docs/samples/night-market-reading.pdf"><strong>Story&nbsp;PDF</strong></a> ·
+  <a href="#run-locally"><strong>Setup</strong></a>
 </p>
 
 JanChinese turns Simplified or Traditional Chinese vocabulary into printable handwriting sheets and short stories. The hosted site is offline, but you can follow the night market lesson here or run the app locally.
